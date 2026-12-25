@@ -63,7 +63,23 @@ You also need your own Android boot-set backup in `backups/android-<date>/`
 (see [DUALBOOT.md](DUALBOOT.md)); it is embedded in the rootfs for the
 Ubuntu → Android switch.
 
-## Build
+## Quick assembly (from pre-built GitHub Release artifacts)
+
+If you do not want to compile the kernel and packages locally, download and
+stage the pre-built open-source ARM64 artifacts from the `v26.04-pre1` release
+automatically (works on both arm64 Linux and x86_64 Linux / WSL2 via
+`qemu-user-static`):
+
+```sh
+bash scripts/assemble-ubuntu-26.04.sh \
+    --firmware-tar /path/to/firmware-gts9wifi-from-fedora-sd.tar.gz \
+    --sensor-tar   /path/to/sensor-hexagonfs-gts9wifi.tar.gz
+```
+
+See `bash scripts/assemble-ubuntu-26.04.sh --help` for timezone/locale,
+`--no-chiaki`, and `--tag` options.
+
+## Build (from source)
 
 ```sh
 # 1. kernel: v7.2 + Fedora gts9wifi recipe + Ubuntu fragment + patches 0001-0022
