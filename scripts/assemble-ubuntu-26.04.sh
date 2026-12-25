@@ -228,7 +228,8 @@ extract_firmware_from_zip() {
 	fi
 
 	local fw_items=() p z req
-	_fw_tmp=$(mktemp -d "${TMPDIR:-/tmp}/gts9wifi-fw-extract.XXXXXX")
+	mkdir -p "$root/build"
+	_fw_tmp=$(mktemp -d "$root/build/.fw-extract.XXXXXX")
 	_fw_loop=""
 	_fw_mnt="$_fw_tmp/mnt"
 	mkdir -p "$_fw_mnt"
