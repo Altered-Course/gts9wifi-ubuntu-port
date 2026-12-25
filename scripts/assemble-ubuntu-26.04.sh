@@ -394,7 +394,16 @@ else
 	if [ -x /usr/bin/qemu-aarch64-static ]; then
 		vol_args+=(-v /usr/bin/qemu-aarch64-static:/usr/bin/qemu-aarch64-static:ro)
 	fi
+	# Restore resolv.conf if a previous interrupted run left its backup behind.
+	if [ -e "$root/build/gts9wifi-rootfs/etc/resolv.conf.gts9wifi-build" ]; then
+		run_root mv -f "$root/build/gts9wifi-rootfs/etc/resolv.conf.gts9wifi-build" \
+			"$root/build/gts9wifi-rootfs/etc/resolv.conf"
+	fi
+	# Cap RLIMIT_NOFILE to 4096: Arch Linux + Docker inherits huge nofile limits
+	# (up to 1B), causing apt-get's close()-loop under qemu-aarch64-static to
+	# spin for hours on every apt method fork.
 	run_root "$ctr" run --rm --privileged --network=host \
+		--ulimit nofile=4096:4096 \
 		"${vol_args[@]}" \
 		-e GTS9WIFI_ROOT="$root" \
 		-e FIRMWARE_TARBALL="$fw_tar_abs" \
@@ -407,7 +416,7 @@ else
 		-e GTS9WIFI_TZ="${GTS9WIFI_TZ:-Etc/UTC}" \
 		-e SKIP_BOOTSTRAP="$skip_bootstrap" \
 		docker.io/library/ubuntu:26.04 \
-		bash -lc "set -euo pipefail; export DEBIAN_FRONTEND=noninteractive; apt-get update -qq && apt-get install -y -qq --no-install-recommends mmdebstrap arch-test curl gnupg ca-certificates python3 cpio lz4 zstd xz-utils rsync initramfs-tools-core >/dev/null; bash '$repo_dir/scripts/build-gts9wifi-rootfs.sh'"
+		bash -lc "set -euo pipefail; ulimit -n 4096 || true; export DEBIAN_FRONTEND=noninteractive; apt-get update -qq && apt-get install -y -qq --no-install-recommends mmdebstrap arch-test curl gnupg ca-certificates python3 cpio lz4 zstd xz-utils rsync initramfs-tools-core >/dev/null; bash '$repo_dir/scripts/build-gts9wifi-rootfs.sh'"
 fi
 
 GTS9WIFI_ROOT="$root" bash "$repo_dir/scripts/build-gts9wifi-bundle.sh"
