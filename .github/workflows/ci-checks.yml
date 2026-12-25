@@ -19,6 +19,7 @@ jobs:
           set -euo pipefail
           for f in \
             scripts/assemble-ubuntu-26.04.sh \
+            scripts/apply-device-updates.sh \
             scripts/build-gts9wifi-*.sh \
             scripts/build-sensor-packages.sh \
             scripts/build-camera-packages.sh \
@@ -75,7 +76,7 @@ jobs:
 
       - name: Python unit tests
         run: |
-          python3 -B -m unittest -v tests/test_gts9wifi_doctor.py tests/test_panel_coldboot_recover.py
+          python3 -B -m unittest -v tests/test_gts9wifi_doctor.py tests/test_apply_device_updates.py tests/test_panel_coldboot_recover.py
 
       - name: Fingerprint extension JS unit tests
         run: |
