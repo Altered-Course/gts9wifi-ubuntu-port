@@ -1,0 +1,739 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Read-only first-boot health checker for Ubuntu 26.04 on Galaxy Tab S9 Wi-Fi (SM-X710).
+
+Inspects kernel, storage, GPU/Turnip, Iris VA-API, Wi-Fi/BT, audio, touch/S-Pen/power,
+ADSP sensors, libcamera/PipeWire 1.6 cameras, EL721 fingerprint + Mutter 18 bridge,
+GNOME 50 extensions, and APT safety pins. Never modifies system state.
+
+Usage:
+  gts9wifi-doctor
+  gts9wifi-doctor --section cameras --section fingerprint
+  gts9wifi-doctor --report [OUTPUT_PATH]
+  gts9wifi-doctor --json
+"""
+
+from __future__ import annotations
+
+import argparse
+from dataclasses import asdict, dataclass
+import datetime as dt
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+from typing import Callable, Iterable
+
+PASS = "PASS"
+WARN = "WARN"
+FAIL = "FAIL"
+SKIP = "SKIP"
+
+ALL_SECTIONS = (
+    "system",
+    "storage",
+    "graphics",
+    "video",
+    "wireless",
+    "audio",
+    "input-power",
+    "sensors",
+    "cameras",
+    "fingerprint",
+    "desktop-safety",
+)
+
+
+@dataclass
+class CheckResult:
+    section: str
+    name: str
+    status: str
+    detail: str
+    hint: str = ""
+
+
+class SystemProbe:
+    """Thin abstraction over local filesystem and subprocess reads for testability."""
+
+    def __init__(self, root: str = "/") -> None:
+        self.root = Path(root)
+
+    def path(self, p: str) -> Path:
+        return self.root / p.lstrip("/")
+
+    def exists(self, p: str) -> bool:
+        return self.path(p).exists()
+
+    def is_dir(self, p: str) -> bool:
+        return self.path(p).is_dir()
+
+    def read_text(self, p: str) -> str | None:
+        try:
+            return self.path(p).read_text(encoding="utf-8", errors="replace").strip()
+        except OSError:
+            return None
+
+    def list_dir(self, p: str) -> list[str]:
+        try:
+            return sorted(os.listdir(self.path(p)))
+        except OSError:
+            return []
+
+    def uname_release(self) -> str:
+        return os.uname().release
+
+    def which(self, cmd: str) -> str | None:
+        return shutil.which(cmd)
+
+    def env(self, key: str, default: str = "") -> str:
+        return os.environ.get(key, default)
+
+    def disk_free_gib(self, p: str) -> float | None:
+        try:
+            usage = shutil.disk_usage(self.path(p))
+            return usage.free / (1024 ** 3)
+        except OSError:
+            return None
+
+    def run(self, argv: list[str], timeout: float = 8.0) -> tuple[int, str, str]:
+        try:
+            proc = subprocess.run(
+                argv,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                timeout=timeout,
+                check=False,
+            )
+            return proc.returncode, proc.stdout.strip(), proc.stderr.strip()
+        except FileNotFoundError:
+            return 127, "", f"{argv[0]}: not found"
+        except subprocess.TimeoutExpired:
+            return 124, "", f"{argv[0]}: timed out after {timeout:.0f}s"
+        except OSError as exc:
+            return 1, "", str(exc)
+
+
+def parse_os_release(text: str | None) -> dict[str, str]:
+    info: dict[str, str] = {}
+    if not text:
+        return info
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, val = line.split("=", 1)
+        info[key.strip()] = val.strip().strip('"').strip("'")
+    return info
+
+
+def parse_mounts(text: str | None) -> dict[str, tuple[str, str, set[str]]]:
+    """Return mountpoint -> (device, fstype, options_set) from /proc/mounts."""
+    mounts: dict[str, tuple[str, str, set[str]]] = {}
+    if not text:
+        return mounts
+    for line in text.splitlines():
+        parts = line.split()
+        if len(parts) >= 4:
+            dev, mnt, fstype, opts = parts[0], parts[1], parts[2], set(parts[3].split(","))
+            mounts[mnt] = (dev, fstype, opts)
+    return mounts
+
+
+def sanitize_text(text: str) -> str:
+    """Redact user names, MAC addresses, non-loopback IPv4s, and Wi-Fi SSIDs."""
+    out = re.sub(
+        r"\b(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}\b",
+        "<MAC>",
+        text,
+    )
+    out = re.sub(
+        r"\b(?!127\.0\.0\.1\b)(?!0\.0\.0\.0\b)(?:\d{1,3}\.){3}\d{1,3}\b",
+        "<IPv4>",
+        out,
+    )
+    out = re.sub(r"(?im)^(\s*(?:SSID|ssid)\s*[:=]\s*).+$", r"\1<REDACTED>", out)
+    out = re.sub(r"/home/[A-Za-z0-9._-]+", "/home/<USER>", out)
+    return out
+
+
+def _dpkg_version(probe: SystemProbe, pkg: str) -> str | None:
+    rc, out, _ = probe.run(["dpkg-query", "-W", "-f=${Status}\t${Version}\n", pkg])
+    if rc != 0 or not out:
+        return None
+    parts = out.split("\t", 1)
+    if len(parts) == 2 and "install ok installed" in parts[0]:
+        return parts[1].strip()
+    return None
+
+
+def _systemd_state(probe: SystemProbe, unit: str, user: bool = False) -> str:
+    cmd = ["systemctl"] + (["--user"] if user else []) + ["is-active", unit]
+    rc, out, err = probe.run(cmd)
+    if out:
+        return out.splitlines()[0].strip()
+    if rc == 127:
+        return "no-systemctl"
+    return err.splitlines()[0].strip() if err else f"rc={rc}"
+
+
+def check_system(probe: SystemProbe) -> list[CheckResult]:
+    res: list[CheckResult] = []
+    osr = parse_os_release(probe.read_text("/etc/os-release"))
+    ver = osr.get("VERSION_ID", "?")
+    codename = osr.get("VERSION_CODENAME", "?")
+    if ver == "26.04" or codename == "resolute":
+        res.append(CheckResult("system", "Ubuntu release", PASS, f"Ubuntu {ver} ({codename})"))
+    else:
+        res.append(CheckResult("system", "Ubuntu release", WARN, f"Detected {osr.get('PRETTY_NAME', '?')} (expected 26.04 resolute)"))
+
+    krel = probe.uname_release()
+    has_mods = probe.exists(f"/usr/lib/modules/{krel}/modules.dep") or probe.exists(f"/lib/modules/{krel}/modules.dep")
+    if "gts9wifi" in krel and has_mods:
+        res.append(CheckResult("system", "Kernel & modules", PASS, f"{krel} (modules.dep present)"))
+    elif has_mods:
+        res.append(CheckResult("system", "Kernel & modules", WARN, f"{krel} (not a gts9wifi release string)"))
+    else:
+        res.append(CheckResult("system", "Kernel & modules", FAIL, f"{krel} (modules.dep missing)", "Install matching kernel modules for this Image.gz"))
+
+    model = (probe.read_text("/proc/device-tree/model") or "").replace("\x00", "")
+    if model:
+        status = PASS if any(k in model.lower() for k in ("s9", "x710", "x716", "gts9")) else WARN
+        res.append(CheckResult("system", "Device-tree model", status, model))
+    else:
+        res.append(CheckResult("system", "Device-tree model", SKIP, "/proc/device-tree/model not readable"))
+
+    dtb_ok = probe.exists("/boot/dtbs/sm8550-samsung-gts9wifi.dtb")
+    res.append(CheckResult(
+        "system",
+        "Board DTB in /boot",
+        PASS if dtb_ok else WARN,
+        "/boot/dtbs/sm8550-samsung-gts9wifi.dtb present" if dtb_ok else "missing /boot/dtbs/sm8550-samsung-gts9wifi.dtb",
+    ))
+
+    swaps = probe.read_text("/proc/swaps") or ""
+    if "/dev/zram0" in swaps:
+        algo = probe.read_text("/sys/block/zram0/comp_algorithm") or ""
+        res.append(CheckResult("system", "zram compressed swap", PASS, f"/dev/zram0 active ({algo or 'enabled'})"))
+    else:
+        st = _systemd_state(probe, "gts9wifi-zram.service")
+        res.append(CheckResult("system", "zram compressed swap", WARN, f"/dev/zram0 not in /proc/swaps (service: {st})", "Check: systemctl status gts9wifi-zram.service"))
+
+    return res
+
+
+def check_storage(probe: SystemProbe) -> list[CheckResult]:
+    res: list[CheckResult] = []
+    mounts = parse_mounts(probe.read_text("/proc/mounts"))
+
+    free_gib = probe.disk_free_gib("/")
+    if free_gib is None:
+        res.append(CheckResult("storage", "Root free space", WARN, "unable to stat /"))
+    elif free_gib >= 2.0:
+        res.append(CheckResult("storage", "Root free space", PASS, f"{free_gib:.1f} GiB free on /"))
+    else:
+        res.append(CheckResult("storage", "Root free space", WARN, f"only {free_gib:.1f} GiB free on /", "Check if gts9wifi-grow-rootfs.service expanded GTS9W_ROOT"))
+
+    if "/boot" in mounts:
+        res.append(CheckResult("storage", "/boot mount", PASS, f"{mounts['/boot'][0]} ({mounts['/boot'][1]})"))
+    else:
+        res.append(CheckResult("storage", "/boot mount", WARN, "/boot is not separately mounted (expected GTS9W_BOOT)"))
+
+    for mnt in ("/vendor", "/vendor/dsp", "/vendor/firmware_mnt", "/mnt/vendor/persist"):
+        if mnt not in mounts:
+            sev = FAIL if mnt in ("/vendor", "/vendor/dsp", "/vendor/firmware_mnt") else WARN
+            res.append(CheckResult("storage", f"Android mount {mnt}", sev, "not mounted", f"Check: systemctl status {mnt.lstrip('/').replace('/', '-')}.mount"))
+        else:
+            dev, fstype, opts = mounts[mnt]
+            if "ro" in opts:
+                res.append(CheckResult("storage", f"Android mount {mnt}", PASS, f"ro ({fstype}, {dev})"))
+            else:
+                res.append(CheckResult("storage", f"Android mount {mnt}", FAIL, f"mounted READ-WRITE ({fstype}, {dev})", "Android partitions must stay read-only!"))
+
+    has_back = probe.exists("/dev/disk/by-label/GTS9W_BACK")
+    res.append(CheckResult(
+        "storage",
+        "Dual-boot backup partition",
+        PASS if has_back else WARN,
+        "/dev/disk/by-label/GTS9W_BACK present" if has_back else "GTS9W_BACK label not detected",
+        "" if has_back else "Needed for android-restore.zip and one-tap Switch to Android",
+    ))
+    return res
+
+
+def check_graphics(probe: SystemProbe) -> list[CheckResult]:
+    res: list[CheckResult] = []
+    has_drm = probe.exists("/dev/dri/renderD128")
+    res.append(CheckResult(
+        "graphics",
+        "DRM render node",
+        PASS if has_drm else FAIL,
+        "/dev/dri/renderD128 present" if has_drm else "/dev/dri/renderD128 missing",
+    ))
+
+    bl = probe.read_text("/sys/class/backlight/ae94000.dsi.0/brightness")
+    bl_max = probe.read_text("/sys/class/backlight/ae94000.dsi.0/max_brightness")
+    if bl is not None:
+        res.append(CheckResult("graphics", "Panel backlight (ANA38407)", PASS, f"{bl}/{bl_max or '?'}"))
+    else:
+        res.append(CheckResult("graphics", "Panel backlight (ANA38407)", WARN, "/sys/class/backlight/ae94000.dsi.0 not found"))
+
+    if probe.which("vulkaninfo"):
+        rc, out, err = probe.run(["vulkaninfo", "--summary"], timeout=10.0)
+        if rc == 0 and ("Adreno" in out or "Turnip" in out or "freedreno" in out.lower()):
+            line = next((l.strip() for l in out.splitlines() if "deviceName" in l or "driverName" in l), "Adreno / Turnip detected")
+            res.append(CheckResult("graphics", "Vulkan (system Turnip)", PASS, line))
+        else:
+            res.append(CheckResult("graphics", "Vulkan (system Turnip)", FAIL, (err or out or f"rc={rc}").splitlines()[0]))
+    else:
+        res.append(CheckResult("graphics", "Vulkan (system Turnip)", SKIP, "vulkaninfo not installed"))
+
+    has_120 = probe.exists("/usr/lib/systemd/user/org.gnome.Shell@wayland.service.d/10-gts9wifi-120hz.conf")
+    res.append(CheckResult(
+        "graphics",
+        "120 Hz Mutter pacing drop-in",
+        PASS if has_120 else WARN,
+        "10-gts9wifi-120hz.conf present" if has_120 else "missing 10-gts9wifi-120hz.conf",
+    ))
+
+    turnip_icd = probe.exists("/usr/lib/gts9wifi-turnip/share/vulkan/icd.d/freedreno_icd.aarch64.json")
+    gamescope_bin = probe.exists("/usr/lib/gts9wifi-gamescope/bin/gamescope")
+    if turnip_icd and gamescope_bin:
+        res.append(CheckResult("graphics", "GalaxyDeck Turnip & gamescope", PASS, "Turnip ICD + gamescope installed"))
+    elif not turnip_icd and not gamescope_bin:
+        res.append(CheckResult("graphics", "GalaxyDeck Turnip & gamescope", SKIP, "not installed (GTS9WIFI_GALAXYDECK=0)"))
+    else:
+        res.append(CheckResult("graphics", "GalaxyDeck Turnip & gamescope", WARN, f"turnip_icd={turnip_icd}, gamescope={gamescope_bin}"))
+    return res
+
+
+def check_video(probe: SystemProbe) -> list[CheckResult]:
+    res: list[CheckResult] = []
+    iris_nodes = []
+    for entry in probe.list_dir("/sys/class/video4linux"):
+        name = probe.read_text(f"/sys/class/video4linux/{entry}/name") or ""
+        if "iris" in name.lower():
+            iris_nodes.append(f"{entry}({name})")
+    if iris_nodes:
+        res.append(CheckResult("video", "Qualcomm Iris VPU nodes", PASS, ", ".join(iris_nodes)))
+    else:
+        res.append(CheckResult("video", "Qualcomm Iris VPU nodes", FAIL, "no qcom-iris video4linux nodes found", "Check dmesg for qcom-iris / vpu30_4v.mbn firmware"))
+
+    va_pkg = _dpkg_version(probe, "qcom-va-driver")
+    va_so = probe.exists("/usr/lib/aarch64-linux-gnu/dri/msm_drv_video.so")
+    if va_pkg and va_so:
+        res.append(CheckResult("video", "qcom-va-driver package", PASS, f"{va_pkg} (msm_drv_video.so present)"))
+    else:
+        res.append(CheckResult("video", "qcom-va-driver package", FAIL, f"pkg={va_pkg}, msm_drv_video.so={va_so}"))
+
+    if probe.which("vainfo") and probe.exists("/dev/dri/renderD128"):
+        rc, out, err = probe.run(["vainfo", "--display", "drm", "--device", "/dev/dri/renderD128"], timeout=10.0)
+        combined = f"{out}\n{err}"
+        codecs = [c for c in ("H264", "HEVC", "VP9", "AV1") if f"VAProfile{c}" in combined]
+        if rc == 0 and codecs:
+            res.append(CheckResult("video", "VA-API hardware decode", PASS, f"profiles: {', '.join(codecs)}"))
+        else:
+            res.append(CheckResult("video", "VA-API hardware decode", FAIL, (err or out or f"rc={rc}").splitlines()[0]))
+    else:
+        res.append(CheckResult("video", "VA-API hardware decode", SKIP, "vainfo or renderD128 unavailable"))
+
+    ff_ver = _dpkg_version(probe, "firefox")
+    if ff_ver and "snap" not in ff_ver:
+        res.append(CheckResult("video", "Firefox (.deb for VA-API)", PASS, f"firefox {ff_ver}"))
+    elif ff_ver:
+        res.append(CheckResult("video", "Firefox (.deb for VA-API)", WARN, f"snap wrapper installed ({ff_ver}); VA-API blocked in snap"))
+    else:
+        res.append(CheckResult("video", "Firefox (.deb for VA-API)", SKIP, "firefox not installed"))
+
+    return res
+
+
+def check_wireless(probe: SystemProbe) -> list[CheckResult]:
+    res: list[CheckResult] = []
+    ifaces = [
+        name for name in probe.list_dir("/sys/class/net")
+        if probe.is_dir(f"/sys/class/net/{name}/wireless")
+    ]
+    if not ifaces:
+        res.append(CheckResult("wireless", "Wi-Fi interface (WCN6855)", FAIL, "no wireless network interface found", "Check dmesg for ath11k / board-2.bin"))
+    else:
+        iface = ifaces[0]
+        detail = iface
+        if probe.which("iw"):
+            rc, out, _ = probe.run(["iw", "dev", iface, "link"])
+            if rc == 0 and "Connected to" in out:
+                freq = next((l.strip() for l in out.splitlines() if "freq:" in l), "")
+                sig = next((l.strip() for l in out.splitlines() if "signal:" in l), "")
+                detail = f"{iface} connected ({', '.join(x for x in (freq, sig) if x) or 'linked'})"
+            else:
+                detail = f"{iface} present (not connected)"
+        res.append(CheckResult("wireless", "Wi-Fi interface (WCN6855)", PASS, detail))
+
+    bdf = probe.exists("/usr/lib/firmware/ath11k/WCN6855/hw2.1/board-2.bin")
+    res.append(CheckResult(
+        "wireless",
+        "WCN6855 board-2.bin",
+        PASS if bdf else FAIL,
+        "board-2.bin present" if bdf else "board-2.bin missing",
+    ))
+
+    bt_present = probe.is_dir("/sys/class/bluetooth/hci0")
+    bt_svc = _systemd_state(probe, "gts9wifi-bt-address.service")
+    if bt_present:
+        res.append(CheckResult("wireless", "Bluetooth (hci0)", PASS, f"hci0 present (bt-address: {bt_svc})"))
+    else:
+        res.append(CheckResult("wireless", "Bluetooth (hci0)", WARN, f"hci0 not found (bt-address: {bt_svc})"))
+    return res
+
+
+def check_audio(probe: SystemProbe) -> list[CheckResult]:
+    res: list[CheckResult] = []
+    cards = probe.read_text("/proc/asound/cards") or ""
+    if cards and "no soundcards" not in cards.lower():
+        first = " | ".join(l.strip() for l in cards.splitlines() if l.strip())[:120]
+        res.append(CheckResult("audio", "ALSA sound cards", PASS, first))
+    else:
+        res.append(CheckResult("audio", "ALSA sound cards", FAIL, "no ALSA sound cards registered", "Check ADSP boot + CS35L45 firmware/topology"))
+
+    pw = _systemd_state(probe, "pipewire.service", user=True)
+    wp = _systemd_state(probe, "wireplumber.service", user=True)
+    if pw == "active" and wp == "active":
+        res.append(CheckResult("audio", "PipeWire & WirePlumber", PASS, "pipewire=active, wireplumber=active"))
+    elif "Failed to connect" in pw or "no-systemctl" in pw:
+        res.append(CheckResult("audio", "PipeWire & WirePlumber", SKIP, "no user D-Bus session (run inside desktop session)"))
+    else:
+        res.append(CheckResult("audio", "PipeWire & WirePlumber", WARN, f"pipewire={pw}, wireplumber={wp}"))
+    return res
+
+
+def check_input_power(probe: SystemProbe) -> list[CheckResult]:
+    res: list[CheckResult] = []
+    dtw = probe.read_text("/sys/bus/i2c/devices/10-0049/double_tap_to_wake")
+    if dtw is not None:
+        res.append(CheckResult("input-power", "Touchscreen (FTS1BA90A)", PASS, f"double_tap_to_wake={dtw}"))
+    else:
+        res.append(CheckResult("input-power", "Touchscreen (FTS1BA90A)", WARN, "10-0049/double_tap_to_wake not found"))
+
+    spen_found = False
+    pwrkey_found = False
+    for name in probe.list_dir("/sys/class/input"):
+        if not name.startswith("event"):
+            continue
+        dev_name = (probe.read_text(f"/sys/class/input/{name}/device/name") or "").lower()
+        if "wacom" in dev_name or "wez01" in dev_name or "pen" in dev_name:
+            spen_found = True
+        if dev_name == "pmic_pwrkey":
+            pwrkey_found = True
+    res.append(CheckResult("input-power", "S-Pen digitizer (WEZ01)", PASS if spen_found else WARN, "input device present" if spen_found else "no Wacom/S-Pen event device found"))
+    res.append(CheckResult("input-power", "Power key input", PASS if pwrkey_found else WARN, "pmic_pwrkey present" if pwrkey_found else "pmic_pwrkey not found"))
+
+    chg_attrs = {}
+    for attr in ("fast_charge", "charge_limit", "charge_bypass"):
+        v = probe.read_text(f"/sys/bus/i2c/devices/6-0049/{attr}")
+        if v is not None:
+            chg_attrs[attr] = v
+    if len(chg_attrs) == 3:
+        res.append(CheckResult("input-power", "SM5714 charging controls", PASS, ", ".join(f"{k}={v}" for k, v in chg_attrs.items())))
+    else:
+        res.append(CheckResult("input-power", "SM5714 charging controls", WARN, f"found {len(chg_attrs)}/3 attributes under 6-0049"))
+
+    pp_svc = _systemd_state(probe, "gts9wifi-power-profile.service")
+    p7_max = probe.read_text("/sys/devices/system/cpu/cpufreq/policy7/cpuinfo_max_freq")
+    p7_str = f"{int(p7_max) / 1_000_000:.2f} GHz" if p7_max and p7_max.isdigit() else "?"
+    if pp_svc == "active":
+        res.append(CheckResult("input-power", "Power profiles & CPU boost", PASS, f"service=active, policy7 max={p7_str}"))
+    else:
+        res.append(CheckResult("input-power", "Power profiles & CPU boost", WARN, f"service={pp_svc}, policy7 max={p7_str}"))
+    return res
+
+
+def check_sensors(probe: SystemProbe) -> list[CheckResult]:
+    res: list[CheckResult] = []
+    adsp = probe.exists("/dev/fastrpc-adsp")
+    res.append(CheckResult("sensors", "ADSP FastRPC node", PASS if adsp else FAIL, "/dev/fastrpc-adsp present" if adsp else "/dev/fastrpc-adsp missing"))
+
+    hexfs = probe.is_dir("/usr/share/qcom/sm8550/Samsung/gts9wifi")
+    res.append(CheckResult("sensors", "HexagonFS sensor tree", PASS if hexfs else FAIL, "present" if hexfs else "missing /usr/share/qcom/sm8550/Samsung/gts9wifi"))
+
+    for unit in ("pd-mapper.service", "hexagonrpcd-adsp-sensorspd.service", "iio-sensor-proxy.service"):
+        st = _systemd_state(probe, unit)
+        res.append(CheckResult("sensors", unit, PASS if st == "active" else FAIL, st, "" if st == "active" else f"Check: journalctl -u {unit} -n 30"))
+
+    isp_ver = _dpkg_version(probe, "iio-sensor-proxy")
+    if isp_ver and "gts9wifi" in isp_ver:
+        res.append(CheckResult("sensors", "Patched iio-sensor-proxy", PASS, isp_ver))
+    else:
+        res.append(CheckResult("sensors", "Patched iio-sensor-proxy", FAIL, f"installed={isp_ver} (expected +gts9wifi SSC build)"))
+    return res
+
+
+def check_cameras(probe: SystemProbe) -> list[CheckResult]:
+    res: list[CheckResult] = []
+    lc = _dpkg_version(probe, "libcamera-gts9u")
+    spa = _dpkg_version(probe, "libspa-0.2-libcamera-gts9u")
+    res.append(CheckResult(
+        "cameras",
+        "Camera packages (libcamera + PW 1.6 SPA)",
+        PASS if (lc and spa) else FAIL,
+        f"libcamera-gts9u={lc}, libspa={spa}",
+    ))
+
+    wp_rule = probe.exists("/usr/share/wireplumber/wireplumber.conf.d/51-gts9wifi-cameras.conf")
+    res.append(CheckResult(
+        "cameras",
+        "WirePlumber 0.5 camera rules",
+        PASS if wp_rule else FAIL,
+        "51-gts9wifi-cameras.conf present" if wp_rule else "missing 51-gts9wifi-cameras.conf",
+    ))
+
+    udma = probe.exists("/dev/udmabuf")
+    res.append(CheckResult("cameras", "Software ISP /dev/udmabuf", PASS if udma else WARN, "present" if udma else "/dev/udmabuf missing"))
+
+    if probe.which("cam"):
+        rc, out, err = probe.run(["cam", "--list"], timeout=10.0)
+        cams = [l.strip() for l in out.splitlines() if re.match(r"^\d+:", l.strip())]
+        if rc == 0 and len(cams) >= 2:
+            res.append(CheckResult("cameras", "libcamera enumeration", PASS, f"{len(cams)} cameras detected"))
+        elif rc == 0 and cams:
+            res.append(CheckResult("cameras", "libcamera enumeration", WARN, f"only {len(cams)} camera detected ({cams[0]})"))
+        else:
+            res.append(CheckResult("cameras", "libcamera enumeration", FAIL, (err or out or f"rc={rc}").splitlines()[0]))
+    else:
+        res.append(CheckResult("cameras", "libcamera enumeration", SKIP, "cam CLI not installed"))
+    return res
+
+
+def check_fingerprint(probe: SystemProbe) -> list[CheckResult]:
+    res: list[CheckResult] = []
+    nodes = [n for n in ("/dev/tee0", "/dev/k250a", "/dev/esfp0") if probe.exists(n)]
+    if len(nodes) == 3:
+        res.append(CheckResult("fingerprint", "EL721/TEE device nodes", PASS, ", ".join(nodes)))
+    else:
+        missing = [n for n in ("/dev/tee0", "/dev/k250a", "/dev/esfp0") if n not in nodes]
+        res.append(CheckResult("fingerprint", "EL721/TEE device nodes", FAIL, f"missing: {', '.join(missing)}"))
+
+    calib = [f for f in ("calib.dat", "egoptbds.dat") if probe.exists(f"/var/lib/gts9wifi/fingerprint/firmware/{f}")]
+    if len(calib) == 2:
+        res.append(CheckResult("fingerprint", "Factory sensor calibration", PASS, "calib.dat & egoptbds.dat installed"))
+    else:
+        res.append(CheckResult(
+            "fingerprint",
+            "Factory sensor calibration",
+            WARN,
+            f"installed {len(calib)}/2 files",
+            "Per-tablet calibration is copied from Android /data via the Magisk module into GTS9W_BACK/fingerprint/",
+        ))
+
+    lf = _dpkg_version(probe, "libfprint-2-2")
+    bridge = probe.exists("/usr/lib/aarch64-linux-gnu/libgts9wifi-presented.so") and probe.exists(
+        "/usr/lib/aarch64-linux-gnu/girepository-1.0/Gts9wifiPresented-1.0.typelib"
+    )
+    res.append(CheckResult(
+        "fingerprint",
+        "EL721 libfprint + Mutter 18 bridge",
+        PASS if (lf and "gts9wifi" in lf and bridge) else FAIL,
+        f"libfprint-2-2={lf}, presented_bridge={bridge}",
+    ))
+
+    for unit in ("gts9wifi-fingerprint-ui.service", "gts9wifi-fingerprint-secure.service", "fprintd.service"):
+        st = _systemd_state(probe, unit)
+        # fprintd is D-Bus activated on demand, so inactive is normal until auth/enroll.
+        if unit == "fprintd.service" and st in ("active", "inactive"):
+            sev = PASS
+        elif st == "active":
+            sev = PASS
+        elif unit == "gts9wifi-fingerprint-secure.service" and len(calib) < 2:
+            sev = WARN
+        else:
+            sev = FAIL
+        res.append(CheckResult("fingerprint", unit, sev, st))
+    return res
+
+
+def check_desktop_safety(probe: SystemProbe) -> list[CheckResult]:
+    res: list[CheckResult] = []
+    if probe.which("gnome-extensions"):
+        for ext in ("gnome-gts9wifi@tabs9linux", "gts9wifi-fingerprint-overlay@tabs9linux"):
+            rc, out, err = probe.run(["gnome-extensions", "info", ext])
+            if rc != 0:
+                res.append(CheckResult("desktop-safety", f"GNOME extension {ext}", FAIL, (err or out or f"rc={rc}").splitlines()[0]))
+            else:
+                state = next((l.split(":", 1)[1].strip() for l in out.splitlines() if l.strip().startswith("State:")), "unknown")
+                enabled = next((l.split(":", 1)[1].strip() for l in out.splitlines() if l.strip().startswith("Enabled:")), "unknown")
+                if state in ("ACTIVE", "ENABLED") or enabled == "Yes":
+                    res.append(CheckResult("desktop-safety", f"GNOME extension {ext}", PASS, f"State={state}, Enabled={enabled}"))
+                elif state == "ERROR":
+                    res.append(CheckResult("desktop-safety", f"GNOME extension {ext}", FAIL, f"State={state}", f"Check: journalctl --user -u org.gnome.Shell@wayland -n 50"))
+                else:
+                    res.append(CheckResult("desktop-safety", f"GNOME extension {ext}", WARN, f"State={state}, Enabled={enabled}"))
+    else:
+        res.append(CheckResult("desktop-safety", "GNOME extensions", SKIP, "gnome-extensions CLI not available"))
+
+    pins = [p for p in ("gts9wifi-cameras", "gts9wifi-fprint", "gts9wifi-initramfs", "gts9wifi-sensors")
+            if probe.exists(f"/etc/apt/preferences.d/{p}")]
+    res.append(CheckResult(
+        "desktop-safety",
+        "APT protection pins",
+        PASS if len(pins) == 4 else WARN,
+        f"{len(pins)}/4 pins present ({', '.join(pins)})",
+    ))
+
+    ru = probe.read_text("/etc/update-manager/release-upgrades") or ""
+    has_never = bool(re.search(r"(?m)^\s*Prompt\s*=\s*never\s*$", ru))
+    res.append(CheckResult(
+        "desktop-safety",
+        "Release-upgrade guard",
+        PASS if has_never else WARN,
+        "Prompt=never" if has_never else "Prompt=never not set in /etc/update-manager/release-upgrades",
+    ))
+
+    wd = _dpkg_version(probe, "waydroid")
+    res.append(CheckResult("desktop-safety", "Waydroid package", PASS if wd else SKIP, wd or "not installed"))
+
+    chiaki = probe.is_dir("/var/lib/flatpak/app/io.github.streetpea.Chiaki4deck/current")
+    res.append(CheckResult("desktop-safety", "chiaki-ng Flatpak", PASS if chiaki else SKIP, "installed" if chiaki else "not installed"))
+    return res
+
+
+SECTION_CHECKS: dict[str, Callable[[SystemProbe], list[CheckResult]]] = {
+    "system": check_system,
+    "storage": check_storage,
+    "graphics": check_graphics,
+    "video": check_video,
+    "wireless": check_wireless,
+    "audio": check_audio,
+    "input-power": check_input_power,
+    "sensors": check_sensors,
+    "cameras": check_cameras,
+    "fingerprint": check_fingerprint,
+    "desktop-safety": check_desktop_safety,
+}
+
+
+def run_checks(probe: SystemProbe, sections: Iterable[str] | None = None) -> list[CheckResult]:
+    selected = list(sections) if sections else list(ALL_SECTIONS)
+    results: list[CheckResult] = []
+    for sec in selected:
+        results.extend(SECTION_CHECKS[sec](probe))
+    return results
+
+
+def format_text(results: list[CheckResult], use_color: bool = False) -> str:
+    colors = {
+        PASS: "\033[32m",
+        WARN: "\033[33m",
+        FAIL: "\033[31m",
+        SKIP: "\033[90m",
+    }
+    reset = "\033[0m" if use_color else ""
+    lines: list[str] = ["gts9wifi-doctor — Galaxy Tab S9 Wi-Fi (Ubuntu 26.04 LTS)", ""]
+    current_sec = None
+    counts = {PASS: 0, WARN: 0, FAIL: 0, SKIP: 0}
+
+    for r in results:
+        counts[r.status] = counts.get(r.status, 0) + 1
+        if r.section != current_sec:
+            if current_sec is not None:
+                lines.append("")
+            lines.append(f"== {r.section}")
+            current_sec = r.section
+        c = colors.get(r.status, "") if use_color else ""
+        lines.append(f"  [{c}{r.status:4s}{reset}] {r.name}: {r.detail}")
+        if r.hint:
+            lines.append(f"         hint: {r.hint}")
+
+    lines.append("")
+    lines.append(
+        f"Summary: {counts[PASS]} passed, {counts[WARN]} warnings, "
+        f"{counts[FAIL]} failed, {counts[SKIP]} skipped"
+    )
+    return "\n".join(lines)
+
+
+def collect_report_logs(probe: SystemProbe) -> str:
+    blocks: list[str] = []
+    commands = [
+        ("Failed system units", ["systemctl", "--failed", "--no-pager", "--no-legend"]),
+        ("Failed user units", ["systemctl", "--user", "--failed", "--no-pager", "--no-legend"]),
+        (
+            "Recent gts9wifi / sensor / fingerprint journal",
+            [
+                "journalctl", "-b", "--no-pager", "-n", "120",
+                "-u", "gts9wifi-*", "-u", "fprintd", "-u", "iio-sensor-proxy",
+                "-u", "hexagonrpcd-adsp-sensorspd", "-u", "pd-mapper",
+            ],
+        ),
+        (
+            "Recent GNOME Shell errors",
+            ["journalctl", "--user", "-b", "--no-pager", "-p", "warning..err", "-n", "80", "-u", "org.gnome.Shell@wayland"],
+        ),
+        ("Kernel errors (dmesg)", ["dmesg", "-l", "err,crit,alert,emerg", "--ctime"]),
+    ]
+    for title, cmd in commands:
+        rc, out, err = probe.run(cmd, timeout=10.0)
+        body = out or err or f"(no output, rc={rc})"
+        blocks.append(f"### {title}\n{sanitize_text(body)}")
+    return "\n\n".join(blocks)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="gts9wifi-doctor",
+        description="Read-only health check for Ubuntu 26.04 on Galaxy Tab S9 Wi-Fi (SM-X710).",
+    )
+    parser.add_argument(
+        "--section",
+        action="append",
+        choices=ALL_SECTIONS,
+        help="Run only the named check section (repeatable).",
+    )
+    parser.add_argument("--json", action="store_true", help="Output machine-readable JSON.")
+    parser.add_argument(
+        "--report",
+        nargs="?",
+        const="__AUTO__",
+        metavar="PATH",
+        help="Write a sanitized summary + log bundle to PATH (default: ~/gts9wifi-doctor-report-<ts>.txt).",
+    )
+    parser.add_argument("--no-color", action="store_true", help="Disable ANSI colors.")
+    args = parser.parse_args(argv)
+
+    probe = SystemProbe()
+    results = run_checks(probe, args.section)
+
+    if args.json:
+        payload = {
+            "timestamp": dt.datetime.now(dt.timezone.utc).isoformat(),
+            "kernel": probe.uname_release(),
+            "results": [asdict(r) for r in results],
+        }
+        print(json.dumps(payload, indent=2))
+    else:
+        use_color = sys.stdout.isatty() and not args.no_color and not os.environ.get("NO_COLOR")
+        print(format_text(results, use_color=use_color))
+
+    if args.report:
+        if args.report == "__AUTO__":
+            ts = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
+            out_path = Path.home() / f"gts9wifi-doctor-report-{ts}.txt"
+        else:
+            out_path = Path(args.report)
+        report_body = (
+            f"Generated: {dt.datetime.now(dt.timezone.utc).isoformat()}\n\n"
+            + sanitize_text(format_text(results, use_color=False))
+            + "\n\n"
+            + collect_report_logs(probe)
+            + "\n"
+        )
+        out_path.write_text(report_body, encoding="utf-8")
+        print(f"\nSanitized diagnostic report saved to: {out_path}", file=sys.stderr if args.json else sys.stdout)
+
+    return 1 if any(r.status == FAIL for r in results) else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

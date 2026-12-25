@@ -1,0 +1,90 @@
+# Fast automated validation for scripts, Python helpers, GNOME 50 extensions,
+# and unit tests on every push and pull request.
+name: CI checks
+
+on:
+  push:
+    branches: [ubuntu-26.04, main]
+  pull_request:
+
+jobs:
+  lint-and-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Shell syntax checks
+        run: |
+          set -euo pipefail
+          for f in \
+            scripts/assemble-ubuntu-26.04.sh \
+            scripts/build-gts9wifi-*.sh \
+            scripts/build-sensor-packages.sh \
+            scripts/build-camera-packages.sh \
+            scripts/add-galaxydeck.sh \
+            branding/boot-animation/make-boot-video.sh \
+            packaging/qcom-va-driver/build-qcom-va-driver.sh \
+            packaging/turnip/build-turnip.sh \
+            packaging/gamescope/build-gamescope.sh \
+            packaging/gyropad/build-gyropad.sh \
+            packaging/chiaki-ng/build-chiaki-ng-flatpak.sh \
+            fingerprint/build-fingerprint-userspace.sh \
+            fingerprint/build-libfprint-el721.sh \
+            installer/*.sh \
+            dualboot/*.sh \
+            dualboot/ubuntu-to-android \
+            dualboot/gts9wifi-to-android \
+            device/usr/libexec/*; do
+            [ -f "$f" ] || continue
+            if head -n1 "$f" | grep -qE '^#!.*\b(ba)?sh\b'; then
+              bash -n "$f"
+            fi
+          done
+
+      - name: Python syntax checks
+        run: |
+          python3 -B -c "
+          import pathlib, py_compile
+          candidates = [
+            *pathlib.Path('device/usr/bin').glob('*'),
+            *pathlib.Path('device/usr/libexec').glob('*'),
+            *pathlib.Path('packaging/steam').glob('*'),
+            *pathlib.Path('packaging/gyropad').glob('*'),
+            pathlib.Path('scripts/verify-gts9wifi-bundle.py'),
+            *pathlib.Path('tests').glob('*.py'),
+          ]
+          compiled = 0
+          for p in sorted(candidates):
+            if not p.is_file():
+              continue
+            first = p.read_bytes().splitlines()[:1]
+            is_py = p.suffix == '.py' or (first and b'python' in first[0])
+            if not is_py:
+              continue
+            py_compile.compile(str(p), cfile='/tmp/check.pyc', doraise=True)
+            compiled += 1
+          print(f'Compiled {compiled} Python files cleanly')
+          "
+
+      - name: GNOME extension syntax checks
+        run: |
+          for f in device/usr/share/gnome-shell/extensions/*/*.js; do
+            node --check "$f"
+          done
+
+      - name: Python unit tests
+        run: |
+          python3 -B -m unittest -v tests/test_gts9wifi_doctor.py tests/test_panel_coldboot_recover.py
+
+      - name: Fingerprint extension JS unit tests
+        run: |
+          node --test \
+            scripts/test-fingerprint-auth-keyboard.mjs \
+            scripts/test-fingerprint-auth-parallel.mjs \
+            scripts/test-fingerprint-auth-recovery.mjs \
+            scripts/test-fingerprint-geometry.mjs \
+            scripts/test-fingerprint-keyboard-events.mjs \
+            scripts/test-fingerprint-keyboard.mjs \
+            scripts/test-fingerprint-overlay-state.mjs \
+            scripts/test-fingerprint-visual-state.mjs

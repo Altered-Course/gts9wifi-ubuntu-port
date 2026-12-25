@@ -90,11 +90,14 @@ jobs:
           sudo UBUNTU_WORKDIR="$RUNNER_TEMP/gts9wifi-ultra" \
             bash scripts/build-sensor-packages.sh
           sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/gts9wifi-ultra/out/packages"
+          (cd "$RUNNER_TEMP/gts9wifi-ultra/out/packages" && sha256sum *.deb > SHA256SUMS && cat SHA256SUMS)
 
       - uses: actions/upload-artifact@v4
         with:
           name: debs-sensors-${{ github.sha }}
-          path: ${{ runner.temp }}/gts9wifi-ultra/out/packages/*.deb
+          path: |
+            ${{ runner.temp }}/gts9wifi-ultra/out/packages/*.deb
+            ${{ runner.temp }}/gts9wifi-ultra/out/packages/SHA256SUMS
           retention-days: 7
 
   cameras:
@@ -114,11 +117,14 @@ jobs:
           sudo UBUNTU_WORKDIR="$RUNNER_TEMP/gts9wifi-ultra" \
             bash scripts/build-camera-packages.sh
           sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/gts9wifi-ultra/out/packages"
+          (cd "$RUNNER_TEMP/gts9wifi-ultra/out/packages" && sha256sum *.deb > SHA256SUMS && cat SHA256SUMS)
 
       - uses: actions/upload-artifact@v4
         with:
           name: debs-cameras-${{ github.sha }}
-          path: ${{ runner.temp }}/gts9wifi-ultra/out/packages/*.deb
+          path: |
+            ${{ runner.temp }}/gts9wifi-ultra/out/packages/*.deb
+            ${{ runner.temp }}/gts9wifi-ultra/out/packages/SHA256SUMS
           retention-days: 7
 
   fingerprint:
@@ -168,11 +174,14 @@ jobs:
           sudo UBUNTU_WORKDIR="$RUNNER_TEMP/gts9wifi-ultra" \
             bash packaging/qcom-va-driver/build-qcom-va-driver.sh
           sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/gts9wifi-ultra/out/packages"
+          (cd "$RUNNER_TEMP/gts9wifi-ultra/out/packages" && sha256sum qcom-va-driver_*.deb > SHA256SUMS && cat SHA256SUMS)
 
       - uses: actions/upload-artifact@v4
         with:
           name: deb-qcom-va-driver-${{ github.sha }}
-          path: ${{ runner.temp }}/gts9wifi-ultra/out/packages/qcom-va-driver_*.deb
+          path: |
+            ${{ runner.temp }}/gts9wifi-ultra/out/packages/qcom-va-driver_*.deb
+            ${{ runner.temp }}/gts9wifi-ultra/out/packages/SHA256SUMS
           retention-days: 7
 
   recovery-loader:

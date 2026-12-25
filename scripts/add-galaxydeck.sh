@@ -202,8 +202,11 @@ ubuntu-lock-on-suspend=false
 EOF
 chroot "$rootfs" glib-compile-schemas /usr/share/glib-2.0/schemas/
 
-# Once per user: the default password is public, say how to change it.
-cat > "$rootfs/usr/libexec/gts9wifi-password-hint" <<'EOF'
+# Once per user: if the image still uses the public default password ('ubuntu'),
+# remind the user to change it. Skip (and clean up on rebuilds) when a custom
+# password was set via GTS9WIFI_PW.
+if [ "${GTS9WIFI_PW:-ubuntu}" = ubuntu ]; then
+	cat > "$rootfs/usr/libexec/gts9wifi-password-hint" <<'EOF'
 #!/bin/sh
 mark="${XDG_CONFIG_HOME:-$HOME/.config}/gts9wifi/password-hint-shown"
 [ -e "$mark" ] && exit 0
@@ -212,8 +215,8 @@ notify-send -u critical -i dialog-password -a GalaxyDeck "Change the default pas
 	"This tablet logs in without a password and the default password is 'ubuntu'. Set your own in Settings > System > Users."
 mkdir -p "$(dirname "$mark")" && touch "$mark"
 EOF
-chmod 0755 "$rootfs/usr/libexec/gts9wifi-password-hint"
-cat > "$rootfs/etc/xdg/autostart/gts9wifi-password-hint.desktop" <<'EOF'
+	chmod 0755 "$rootfs/usr/libexec/gts9wifi-password-hint"
+	cat > "$rootfs/etc/xdg/autostart/gts9wifi-password-hint.desktop" <<'EOF'
 [Desktop Entry]
 Type=Application
 Name=Default password hint
@@ -221,5 +224,9 @@ Exec=/usr/libexec/gts9wifi-password-hint
 NoDisplay=true
 X-GNOME-Autostart-Phase=Applications
 EOF
+else
+	rm -f "$rootfs/usr/libexec/gts9wifi-password-hint" \
+		"$rootfs/etc/xdg/autostart/gts9wifi-password-hint.desktop"
+fi
 
 echo "== GalaxyDeck: done"

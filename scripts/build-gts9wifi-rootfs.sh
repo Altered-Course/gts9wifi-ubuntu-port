@@ -97,10 +97,19 @@ solaar,
 iio-sensor-proxy,upower,power-profiles-daemon,
 gstreamer1.0-plugins-good,gstreamer1.0-plugins-bad,showtime,
 fonts-ubuntu,fonts-noto-color-emoji,
-language-pack-tr,language-pack-gnome-tr,language-pack-en,
+language-pack-en,
 gnome-software,gnome-software-plugin-snap
 EOF
 )
+# Derive extra language packs and Flatpak translations from GTS9WIFI_LOCALE
+# (always keep English alongside the requested language).
+lang_code=${locale%%_*}
+lang_code=${lang_code%%.*}
+flatpak_langs=en
+if [ -n "$lang_code" ] && [ "$lang_code" != en ] && [ "$lang_code" != C ] && [ "$lang_code" != POSIX ]; then
+	packages="$packages,language-pack-$lang_code,language-pack-gnome-$lang_code"
+	flatpak_langs="en;$lang_code"
+fi
 
 hooks=$(mktemp -d)
 trap 'rm -rf "$hooks"' EXIT
@@ -393,9 +402,9 @@ if [ "$chiaki" = 1 ]; then
 	install -m 0644 "$chiaki_bundle" "$rootfs/tmp/chiaki-ng-gts9wifi.flatpak"
 	rootfs_net_enter
 	chroot "$rootfs" flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-	# Only English and Turkish translations of the runtime: all languages
+	# Only English and the configured locale's translations: all languages
 	# took 900 MB and pushed the installer zip past GitHub's 2 GiB limit.
-	chroot "$rootfs" flatpak config --system --set languages 'en;tr'
+	chroot "$rootfs" flatpak config --system --set languages "$flatpak_langs"
 	# bwrap cannot run Flatpak's triggers in a chroot ("Failed to make /
 	# slave"); they only refresh caches, which the first boot redoes.
 	# A rebuild (SKIP_BOOTSTRAP=1) replaces the app; its runtime stays.
