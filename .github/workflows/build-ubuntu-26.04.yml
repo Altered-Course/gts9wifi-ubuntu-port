@@ -1,0 +1,215 @@
+# Builds all open-source ARM64 artifacts for the Ubuntu 26.04 (resolute)
+# Galaxy Tab S9 Wi-Fi (SM-X710 / gts9wifi) port on native ubuntu-26.04-arm
+# runners:
+#   - Mainline Linux 7.2 kernel + modules + DTB (patches 0001-0022)
+#   - Sensor .debs (libssc, hexagonrpcd, iio-sensor-proxy)
+#   - Camera .debs (libcamera-gts9u, libspa-0.2-libcamera-gts9u for PipeWire 1.6)
+#   - EL721 fingerprint .deb + userspace helpers + Mutter 18 presented bridge
+#   - Qualcomm Iris VA-API .deb (qcom-va-driver)
+#   - Static recovery loader (gts9w-tool + update-binary)
+#   - Optional gyropad tarball (for GalaxyDeck)
+#
+# Proprietary Samsung/Qualcomm firmware is never used or uploaded here.
+# Run manually from Actions -> "Ubuntu 26.04 ARM64 build" -> Run workflow.
+name: Ubuntu 26.04 ARM64 build
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_kernel:
+        description: 'Build mainline Linux 7.2 kernel + modules (~25 min)'
+        type: boolean
+        default: true
+      build_packages:
+        description: 'Build sensors, cameras, fingerprint, and qcom-va-driver .debs'
+        type: boolean
+        default: true
+      build_gyropad:
+        description: 'Build gyropad IMU tarball (for GalaxyDeck)'
+        type: boolean
+        default: false
+
+jobs:
+  kernel:
+    if: ${{ inputs.build_kernel }}
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: gts9wifi-ubuntu-port
+
+      - name: Install kernel build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            make clang lld llvm bc flex bison libssl-dev libelf-dev dwarves \
+            kmod cpio lz4 zstd xz-utils python3 git rsync ca-certificates patch
+
+      - name: Fetch Fedora reference and mainline Linux v7.2
+        run: |
+          git clone --quiet --depth 1 https://github.com/nacht20-de/gts9wifi-fedora-linux fedora-ref
+          mkdir -p build
+          git clone --quiet --depth 1 --branch v7.2 \
+            https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git build/linux-mainline
+
+      - name: Build gts9wifi kernel
+        run: |
+          GTS9WIFI_ROOT="$PWD" bash gts9wifi-ubuntu-port/scripts/build-gts9wifi-kernel.sh
+
+      - name: Archive kernel output (preserves symlinks and modes)
+        run: |
+          mkdir -p out-kernel
+          tar -C build/gts9wifi-kernel/out -cf - . | zstd -19 -T0 -o out-kernel/gts9wifi-kernel-out.tar.zst
+          (cd out-kernel && sha256sum gts9wifi-kernel-out.tar.zst > SHA256SUMS && cat SHA256SUMS)
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kernel-gts9wifi-${{ github.sha }}
+          path: out-kernel/
+          retention-days: 7
+
+  sensors:
+    if: ${{ inputs.build_packages }}
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install host build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends mmdebstrap ca-certificates
+
+      - name: Build sensor .debs (libssc, hexagonrpcd, iio-sensor-proxy)
+        run: |
+          sudo UBUNTU_WORKDIR="$RUNNER_TEMP/gts9wifi-ultra" \
+            bash scripts/build-sensor-packages.sh
+          sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/gts9wifi-ultra/out/packages"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: debs-sensors-${{ github.sha }}
+          path: ${{ runner.temp }}/gts9wifi-ultra/out/packages/*.deb
+          retention-days: 7
+
+  cameras:
+    if: ${{ inputs.build_packages }}
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install host build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends mmdebstrap ca-certificates
+
+      - name: Build camera .debs (libcamera-gts9u + PipeWire 1.6 SPA)
+        run: |
+          sudo UBUNTU_WORKDIR="$RUNNER_TEMP/gts9wifi-ultra" \
+            bash scripts/build-camera-packages.sh
+          sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/gts9wifi-ultra/out/packages"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: debs-cameras-${{ github.sha }}
+          path: ${{ runner.temp }}/gts9wifi-ultra/out/packages/*.deb
+          retention-days: 7
+
+  fingerprint:
+    if: ${{ inputs.build_packages }}
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install host build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            mmdebstrap clang lld llvm git ca-certificates zstd
+
+      - name: Build EL721 libfprint .deb, bionic shims, and Mutter 18 bridge
+        run: |
+          sudo UBUNTU_WORKDIR="$RUNNER_TEMP/gts9wifi-ultra" \
+            bash fingerprint/build-fingerprint-userspace.sh
+          sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/gts9wifi-ultra/out"
+          mkdir -p "$RUNNER_TEMP/fp-upload"
+          cp "$RUNNER_TEMP/gts9wifi-ultra/out/packages"/libfprint-2-2_*+gts9wifi*.deb "$RUNNER_TEMP/fp-upload/"
+          tar -C "$RUNNER_TEMP/gts9wifi-ultra/out/fingerprint" -cf - . | \
+            zstd -19 -T0 -o "$RUNNER_TEMP/fp-upload/gts9wifi-fingerprint-out.tar.zst"
+          (cd "$RUNNER_TEMP/fp-upload" && sha256sum * > SHA256SUMS && cat SHA256SUMS)
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fingerprint-gts9wifi-${{ github.sha }}
+          path: ${{ runner.temp }}/fp-upload/
+          retention-days: 7
+
+  qcom-va-driver:
+    if: ${{ inputs.build_packages }}
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install host build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends mmdebstrap ca-certificates
+
+      - name: Build qcom-va-driver .deb
+        run: |
+          sudo UBUNTU_WORKDIR="$RUNNER_TEMP/gts9wifi-ultra" \
+            bash packaging/qcom-va-driver/build-qcom-va-driver.sh
+          sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/gts9wifi-ultra/out/packages"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deb-qcom-va-driver-${{ github.sha }}
+          path: ${{ runner.temp }}/gts9wifi-ultra/out/packages/qcom-va-driver_*.deb
+          retention-days: 7
+
+  recovery-loader:
+    if: ${{ inputs.build_packages }}
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install host build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            gcc libc6-dev zlib1g-dev libzstd-dev file zstd
+
+      - name: Build static gts9w-tool and update-binary
+        run: |
+          OUT_DIR="$RUNNER_TEMP/recovery-loader" bash scripts/build-gts9wifi-recovery-loader.sh
+          mkdir -p "$RUNNER_TEMP/loader-upload"
+          tar -C "$RUNNER_TEMP/recovery-loader" -cf - gts9w-tool update-binary | \
+            zstd -19 -o "$RUNNER_TEMP/loader-upload/gts9wifi-recovery-loader.tar.zst"
+          (cd "$RUNNER_TEMP/loader-upload" && sha256sum gts9wifi-recovery-loader.tar.zst > SHA256SUMS)
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: recovery-loader-${{ github.sha }}
+          path: ${{ runner.temp }}/loader-upload/
+          retention-days: 7
+
+  gyropad:
+    if: ${{ inputs.build_gyropad }}
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build gyropad
+        run: bash packaging/gyropad/build-gyropad.sh "$RUNNER_TEMP/gyropad-build"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gyropad-gts9wifi-${{ github.sha }}
+          path: ${{ runner.temp }}/gyropad-build/out/
+          retention-days: 7
