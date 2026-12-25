@@ -17,7 +17,10 @@ Place the inputs next to this repository (the scripts default to its parent
 directory; override with `GTS9WIFI_ROOT`):
 
 ```sh
-git clone https://github.com/nacht20-de/gts9wifi-fedora-linux fedora-ref
+# nacht20-de/gts9wifi-fedora-linux is no longer online; use its last upstream
+# commit (ab123e7d1d) preserved in the public fork:
+git clone https://github.com/C-neon/gts9wifi-fedora-linux fedora-ref
+git -C fedora-ref checkout ab123e7d1dbc0cbcd35661f9761197e977b15aa9
 git clone --depth 1 --branch v7.2 \
     https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git build/linux-mainline
 ```

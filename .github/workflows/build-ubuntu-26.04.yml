@@ -48,7 +48,11 @@ jobs:
 
       - name: Fetch Fedora reference and mainline Linux v7.2
         run: |
-          git clone --quiet --depth 1 https://github.com/nacht20-de/gts9wifi-fedora-linux fedora-ref
+          # nacht20-de/gts9wifi-fedora-linux is no longer online; pin its last
+          # upstream commit (ab123e7d1d, 2026-09-20) from the public fork.
+          git clone --quiet --filter=blob:none --no-checkout \
+            https://github.com/C-neon/gts9wifi-fedora-linux fedora-ref
+          git -C fedora-ref checkout --quiet ab123e7d1dbc0cbcd35661f9761197e977b15aa9
           mkdir -p build
           git clone --quiet --depth 1 --branch v7.2 \
             https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git build/linux-mainline

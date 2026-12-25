@@ -56,6 +56,14 @@ tar -xf "mesa-$MESA_VERSION.tar.xz"
 
 # wayland-protocols (>= 1.49) and anything else too old in resolute come from
 # Mesa's own meson wraps (build-time only; nothing of them is installed).
+# Ubuntu 26.04 ships wayland-scanner 1.24.0, which supports enum-header but
+# fails --strict DTD validation on wayland-protocols 1.49's
+# color-management-v1.xml (needs wayland-scanner >= 1.25.0).  Mesa only uses
+# the protocol XMLs from pkgdatadir, so raise the subproject's optional
+# enum-header scanner floor to >= 1.25.0 (matching its tests=true check).
+(cd "mesa-$MESA_VERSION" && PATH="$WORK/venv/bin:$PATH" meson subprojects download wayland-protocols)
+sed -i 's/>=1\.22\.90/>=1.25.0/' "mesa-$MESA_VERSION"/subprojects/wayland-protocols-*/meson.build
+
 PATH="$WORK/venv/bin:$PATH" meson setup build "mesa-$MESA_VERSION" \
 	--prefix="$PREFIX" --libdir=lib/aarch64-linux-gnu \
 	--buildtype=release -Db_ndebug=true -Db_lto=false \
