@@ -39,6 +39,7 @@
 #   GTS9WIFI_TZ               Timezone (e.g. Europe/Istanbul; default: Etc/UTC)
 #   GTS9WIFI_LOCALE           Locale (e.g. tr_TR.UTF-8; default: en_US.UTF-8)
 #   GTS9WIFI_KEYMAP           Keyboard layout (e.g. tr; default: us)
+#   GTS9WIFI_GALAXYDECK       Include GalaxyDeck/Turnip/gamescope/gyropad (default: 1)
 #   GTS9WIFI_ROOT             Workspace parent dir (default: parent of this repo)
 set -euo pipefail
 
@@ -57,11 +58,12 @@ sensor_tar=${SENSOR_TREE_TARBALL:-$root/backups/firmware/sensor-hexagonfs-gts9wi
 fw_from_zip=""
 fetch_firmware=0
 chiaki=${GTS9WIFI_CHIAKI:-1}
+galaxydeck=${GTS9WIFI_GALAXYDECK:-1}
 skip_deps=0
 skip_bootstrap=${SKIP_BOOTSTRAP:-0}
 
 usage() {
-	sed -n '2,42p' "$0" | sed 's/^# \{0,1\}//'
+	sed -n '2,43p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 while [ $# -gt 0 ]; do
@@ -108,7 +110,7 @@ if [ "$skip_deps" -eq 0 ]; then
 	echo "== 1/6 Installing host build tools"
 	if command -v apt-get >/dev/null 2>&1; then
 		pkgs=(
-			git curl gnupg python3 cpio lz4 zstd unzip rsync
+			git curl gnupg python3 cpio lz4 zstd unzip rsync ffmpeg
 			mmdebstrap initramfs-tools-core e2fsprogs fdisk dosfstools ca-certificates
 		)
 		if [ "$host_arch" != "aarch64" ]; then
@@ -196,6 +198,9 @@ mkdir -p \
 	"$root/build/gts9wifi-ultra/out/fingerprint" \
 	"$root/build/gts9wifi-installer" \
 	"$root/build/chiaki-ng" \
+	"$root/build/turnip/art/release" \
+	"$root/build/gamescope/out" \
+	"$root/build/gyropad/out" \
 	"$root/backups/firmware"
 
 tar --zstd -xf "$rel_dir/gts9wifi-kernel-out.tar.zst" -C "$root/build/gts9wifi-kernel/out"
@@ -204,6 +209,17 @@ tar --zstd -xf "$rel_dir/gts9wifi-fingerprint-out.tar.zst" -C "$root/build/gts9w
 tar --zstd -xf "$rel_dir/gts9wifi-recovery-loader.tar.zst" -C "$root/build/gts9wifi-installer"
 if [ "$chiaki" = "1" ]; then
 	cp -f "$rel_dir/chiaki-ng-gts9wifi.flatpak" "$root/build/chiaki-ng/chiaki-ng-gts9wifi.flatpak"
+fi
+if [ "$galaxydeck" = "1" ]; then
+	rm -f "$root/build/turnip/art/release"/gts9wifi-turnip-*.tar.zst \
+		"$root/build/gamescope/out"/gts9wifi-gamescope-*.tar.zst \
+		"$root/build/gyropad/out"/gts9wifi-gyropad-*.tar.zst
+	cp -f "$rel_dir"/gts9wifi-turnip-*.tar.zst "$root/build/turnip/art/release/"
+	(cd "$root/build/turnip/art/release" && sha256sum gts9wifi-turnip-*.tar.zst > SHA256SUMS)
+	cp -f "$rel_dir"/gts9wifi-gamescope-*.tar.zst "$root/build/gamescope/out/"
+	(cd "$root/build/gamescope/out" && sha256sum gts9wifi-gamescope-*.tar.zst > SHA256SUMS)
+	cp -f "$rel_dir"/gts9wifi-gyropad-*.tar.zst "$root/build/gyropad/out/"
+	(cd "$root/build/gyropad/out" && sha256sum gts9wifi-gyropad-*.tar.zst > SHA256SUMS)
 fi
 
 # Verify static arm64 gts9w-tool can run on this host (tests binfmt/qemu on x86_64)
@@ -363,6 +379,7 @@ if command -v apt-get >/dev/null 2>&1 && command -v mmdebstrap >/dev/null 2>&1; 
 		FIRMWARE_TARBALL="$fw_tar_abs" \
 		SENSOR_TREE_TARBALL="$sensor_tar_abs" \
 		GTS9WIFI_CHIAKI="$chiaki" \
+		GTS9WIFI_GALAXYDECK="$galaxydeck" \
 		GTS9WIFI_PW="$GTS9WIFI_PW" \
 		GTS9WIFI_USER="${GTS9WIFI_USER:-ubuntu}" \
 		GTS9WIFI_LOCALE="${GTS9WIFI_LOCALE:-en_US.UTF-8}" \
@@ -409,6 +426,7 @@ else
 		-e FIRMWARE_TARBALL="$fw_tar_abs" \
 		-e SENSOR_TREE_TARBALL="$sensor_tar_abs" \
 		-e GTS9WIFI_CHIAKI="$chiaki" \
+		-e GTS9WIFI_GALAXYDECK="$galaxydeck" \
 		-e GTS9WIFI_PW="$GTS9WIFI_PW" \
 		-e GTS9WIFI_USER="${GTS9WIFI_USER:-ubuntu}" \
 		-e GTS9WIFI_LOCALE="${GTS9WIFI_LOCALE:-en_US.UTF-8}" \
@@ -416,8 +434,11 @@ else
 		-e GTS9WIFI_TZ="${GTS9WIFI_TZ:-Etc/UTC}" \
 		-e SKIP_BOOTSTRAP="$skip_bootstrap" \
 		docker.io/library/ubuntu:26.04 \
-		bash -lc "set -euo pipefail; ulimit -n 4096 || true; export DEBIAN_FRONTEND=noninteractive; apt-get update -qq && apt-get install -y -qq --no-install-recommends mmdebstrap arch-test curl gnupg ca-certificates python3 cpio lz4 zstd xz-utils rsync initramfs-tools-core >/dev/null; bash '$repo_dir/scripts/build-gts9wifi-rootfs.sh'"
+		bash -lc "set -euo pipefail; ulimit -n 4096 || true; export DEBIAN_FRONTEND=noninteractive; apt-get update -qq && apt-get install -y -qq --no-install-recommends mmdebstrap arch-test curl gnupg ca-certificates python3 cpio lz4 zstd xz-utils rsync ffmpeg initramfs-tools-core >/dev/null; bash '$repo_dir/scripts/build-gts9wifi-rootfs.sh'"
 fi
+
+# Ensure initrd.img-* is readable by the unprivileged bundle step below.
+run_root chmod a+r "$root/build/gts9wifi-rootfs"/boot/initrd.img-* 2>/dev/null || true
 
 GTS9WIFI_ROOT="$root" bash "$repo_dir/scripts/build-gts9wifi-bundle.sh"
 python3 "$repo_dir/scripts/verify-gts9wifi-bundle.py" \
@@ -440,10 +461,9 @@ echo "=================================================================="
 echo "Done! Flashable installer zip ready:"
 echo "  $final_zip"
 echo "  $final_zip.sha256"
-echo ""
-echo "Optional gaming/GalaxyDeck extras (unpack inside Ubuntu with"
-echo "'sudo tar --zstd -xf <file> -C /' after booting):"
-echo "  $rel_dir/gts9wifi-turnip-*.tar.zst"
-echo "  $rel_dir/gts9wifi-gamescope-*.tar.zst"
-echo "  $rel_dir/gts9wifi-gyropad-*.tar.zst"
+if [ "$galaxydeck" = "1" ]; then
+	echo ""
+	echo "GalaxyDeck (Turnip, gamescope, gyropad, Steam launcher, Game Manager)"
+	echo "is already baked into the image."
+fi
 echo "=================================================================="
