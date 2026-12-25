@@ -61,7 +61,7 @@ skip_deps=0
 skip_bootstrap=${SKIP_BOOTSTRAP:-0}
 
 usage() {
-	sed -n '2,43p' "$0" | sed 's/^# \{0,1\}//'
+	sed -n '2,42p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 while [ $# -gt 0 ]; do
