@@ -91,30 +91,62 @@ run_root() {
 echo "== gts9wifi Ubuntu 26.04 LTS assembly ($gh_repo @ $tag)"
 echo "   workspace: $root"
 
+host_arch=$(uname -m)
+
+pick_container_runtime() {
+	if command -v docker >/dev/null 2>&1 && run_root docker info >/dev/null 2>&1; then
+		echo docker
+	elif command -v podman >/dev/null 2>&1; then
+		echo podman
+	else
+		echo ""
+	fi
+}
+
 # 1. Host dependencies
 if [ "$skip_deps" -eq 0 ]; then
-	if ! command -v apt-get >/dev/null 2>&1; then
-		echo "apt-get not found; install dependencies manually and re-run with --skip-deps" >&2
-		exit 1
-	fi
 	echo "== 1/6 Installing host build tools"
-	pkgs=(
-		git curl python3 cpio lz4 zstd unzip rsync
-		mmdebstrap e2fsprogs fdisk dosfstools ca-certificates
-	)
-	arch=$(dpkg --print-architecture)
-	if [ "$arch" != "arm64" ]; then
-		echo "   host arch is $arch; adding qemu-user-static + binfmt-support for arm64 chroot"
-		pkgs+=(qemu-user-static binfmt-support)
-	fi
-	# Debian hosts need ubuntu-archive-keyring to verify Ubuntu 26.04 mirrors.
-	if apt-cache show ubuntu-archive-keyring >/dev/null 2>&1; then
-		pkgs+=(ubuntu-archive-keyring)
-	fi
-	run_root apt-get update -qq
-	run_root apt-get install -y -qq --no-install-recommends "${pkgs[@]}"
-	if [ "$arch" != "arm64" ] && command -v update-binfmts >/dev/null 2>&1; then
-		run_root update-binfmts --enable qemu-aarch64 >/dev/null 2>&1 || true
+	if command -v apt-get >/dev/null 2>&1; then
+		pkgs=(
+			git curl gnupg python3 cpio lz4 zstd unzip rsync
+			mmdebstrap initramfs-tools-core e2fsprogs fdisk dosfstools ca-certificates
+		)
+		if [ "$host_arch" != "aarch64" ]; then
+			echo "   host arch is $host_arch; adding qemu-user-static + binfmt-support for arm64 chroot"
+			pkgs+=(qemu-user-static binfmt-support)
+		fi
+		# Debian hosts need ubuntu-archive-keyring to verify Ubuntu 26.04 mirrors.
+		if apt-cache show ubuntu-archive-keyring >/dev/null 2>&1; then
+			pkgs+=(ubuntu-archive-keyring)
+		fi
+		run_root apt-get update -qq
+		run_root apt-get install -y -qq --no-install-recommends "${pkgs[@]}"
+		if [ "$host_arch" != "aarch64" ] && command -v update-binfmts >/dev/null 2>&1; then
+			run_root update-binfmts --enable qemu-aarch64 >/dev/null 2>&1 || true
+		fi
+	elif command -v pacman >/dev/null 2>&1; then
+		# Arch Linux: install official repo packages only (no AUR needed).
+		# The mmdebstrap rootfs step runs inside an ephemeral ubuntu:26.04
+		# container via podman (or docker if already running).
+		pkgs=(
+			git curl python cpio lz4 zstd unzip rsync
+			e2fsprogs util-linux dosfstools ca-certificates
+		)
+		if [ "$host_arch" != "aarch64" ]; then
+			echo "   host arch is $host_arch; adding qemu-user-static + qemu-user-static-binfmt"
+			pkgs+=(qemu-user-static qemu-user-static-binfmt)
+		fi
+		if [ -z "$(pick_container_runtime)" ]; then
+			echo "   adding podman (daemonless) to run Ubuntu 26.04 mmdebstrap cleanly on Arch"
+			pkgs+=(podman)
+		fi
+		run_root pacman -S --needed --noconfirm "${pkgs[@]}"
+		if [ "$host_arch" != "aarch64" ] && command -v systemctl >/dev/null 2>&1; then
+			run_root systemctl restart systemd-binfmt >/dev/null 2>&1 || true
+		fi
+	else
+		echo "Neither apt-get nor pacman found; install dependencies manually (plus podman/docker or mmdebstrap) and re-run with --skip-deps" >&2
+		exit 1
 	fi
 fi
 
@@ -321,18 +353,61 @@ fi
 
 # 6. Build rootfs -> boot bundle -> SD image -> flashable installer zip
 echo "== 5/6 Building Ubuntu 26.04 rootfs, boot bundle, and microSD image"
-run_root env \
-	GTS9WIFI_ROOT="$root" \
-	FIRMWARE_TARBALL="$fw_tar" \
-	SENSOR_TREE_TARBALL="$sensor_tar" \
-	GTS9WIFI_CHIAKI="$chiaki" \
-	GTS9WIFI_PW="$GTS9WIFI_PW" \
-	GTS9WIFI_USER="${GTS9WIFI_USER:-ubuntu}" \
-	GTS9WIFI_LOCALE="${GTS9WIFI_LOCALE:-en_US.UTF-8}" \
-	GTS9WIFI_KEYMAP="${GTS9WIFI_KEYMAP:-us}" \
-	GTS9WIFI_TZ="${GTS9WIFI_TZ:-Etc/UTC}" \
-	SKIP_BOOTSTRAP="$skip_bootstrap" \
-	bash "$repo_dir/scripts/build-gts9wifi-rootfs.sh"
+fw_tar_abs=$(readlink -f "$fw_tar")
+sensor_tar_abs=$(readlink -f "$sensor_tar")
+
+if command -v apt-get >/dev/null 2>&1 && command -v mmdebstrap >/dev/null 2>&1; then
+	run_root env \
+		GTS9WIFI_ROOT="$root" \
+		FIRMWARE_TARBALL="$fw_tar_abs" \
+		SENSOR_TREE_TARBALL="$sensor_tar_abs" \
+		GTS9WIFI_CHIAKI="$chiaki" \
+		GTS9WIFI_PW="$GTS9WIFI_PW" \
+		GTS9WIFI_USER="${GTS9WIFI_USER:-ubuntu}" \
+		GTS9WIFI_LOCALE="${GTS9WIFI_LOCALE:-en_US.UTF-8}" \
+		GTS9WIFI_KEYMAP="${GTS9WIFI_KEYMAP:-us}" \
+		GTS9WIFI_TZ="${GTS9WIFI_TZ:-Etc/UTC}" \
+		SKIP_BOOTSTRAP="$skip_bootstrap" \
+		bash "$repo_dir/scripts/build-gts9wifi-rootfs.sh"
+else
+	ctr=$(pick_container_runtime)
+	if [ -z "$ctr" ]; then
+		echo "mmdebstrap is not available natively and neither podman nor a running docker daemon was found." >&2
+		echo "On Arch Linux: sudo pacman -S --needed podman qemu-user-static qemu-user-static-binfmt" >&2
+		exit 1
+	fi
+	echo "   running build-gts9wifi-rootfs.sh inside ubuntu:26.04 via $ctr"
+	vol_args=(-v "$root:$root")
+	case "$repo_dir" in
+		"$root"/*|"$root") ;;
+		*) vol_args+=(-v "$repo_dir:$repo_dir") ;;
+	esac
+	case "$fw_tar_abs" in
+		"$root"/*) ;;
+		*) vol_args+=(-v "$fw_tar_abs:$fw_tar_abs:ro") ;;
+	esac
+	case "$sensor_tar_abs" in
+		"$root"/*) ;;
+		*) vol_args+=(-v "$sensor_tar_abs:$sensor_tar_abs:ro") ;;
+	esac
+	if [ -x /usr/bin/qemu-aarch64-static ]; then
+		vol_args+=(-v /usr/bin/qemu-aarch64-static:/usr/bin/qemu-aarch64-static:ro)
+	fi
+	run_root "$ctr" run --rm --privileged --network=host \
+		"${vol_args[@]}" \
+		-e GTS9WIFI_ROOT="$root" \
+		-e FIRMWARE_TARBALL="$fw_tar_abs" \
+		-e SENSOR_TREE_TARBALL="$sensor_tar_abs" \
+		-e GTS9WIFI_CHIAKI="$chiaki" \
+		-e GTS9WIFI_PW="$GTS9WIFI_PW" \
+		-e GTS9WIFI_USER="${GTS9WIFI_USER:-ubuntu}" \
+		-e GTS9WIFI_LOCALE="${GTS9WIFI_LOCALE:-en_US.UTF-8}" \
+		-e GTS9WIFI_KEYMAP="${GTS9WIFI_KEYMAP:-us}" \
+		-e GTS9WIFI_TZ="${GTS9WIFI_TZ:-Etc/UTC}" \
+		-e SKIP_BOOTSTRAP="$skip_bootstrap" \
+		docker.io/library/ubuntu:26.04 \
+		bash -lc "set -euo pipefail; apt-get update -qq && apt-get install -y -qq --no-install-recommends mmdebstrap curl gnupg ca-certificates python3 cpio lz4 zstd xz-utils rsync initramfs-tools-core >/dev/null; bash '$repo_dir/scripts/build-gts9wifi-rootfs.sh'"
+fi
 
 GTS9WIFI_ROOT="$root" bash "$repo_dir/scripts/build-gts9wifi-bundle.sh"
 python3 "$repo_dir/scripts/verify-gts9wifi-bundle.py" \

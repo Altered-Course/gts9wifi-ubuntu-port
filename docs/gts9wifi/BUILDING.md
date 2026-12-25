@@ -67,8 +67,8 @@ Ubuntu → Android switch.
 
 If you do not want to compile the kernel and packages locally, download and
 stage the pre-built open-source ARM64 artifacts from the `v26.04-pre1` release
-automatically (works on both arm64 Linux and x86_64 Linux / WSL2 via
-`qemu-user-static`):
+automatically (supports **Debian/Ubuntu**, **Arch Linux** via `pacman` +
+`podman`/`docker`, and **WSL2**; uses `qemu-user-static` on x86_64):
 
 ```sh
 # Automatic (also downloads upstream v0.5.2 installer zip locally to extract
