@@ -47,7 +47,7 @@ run() { mount_pseudo; chroot "$buildroot" /bin/bash -euo pipefail -c "$1"; }
 step() { printf '\n########## %s\n' "$1"; }
 
 build_deps='build-essential cmake meson ninja-build pkg-config git ca-certificates
-libglib2.0-dev libgusb-dev libgudev-1.0-dev libudev-dev libpixman-1-dev
+libglib2.0-dev libgusb-dev libgudev-1.0-dev libudev-dev systemd-dev libpixman-1-dev
 libnss3-dev gettext'
 
 step 'throwaway arm64 build chroot'

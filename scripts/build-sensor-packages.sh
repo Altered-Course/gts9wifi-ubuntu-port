@@ -60,7 +60,7 @@ step() { printf '\n########## %s\n' "$1"; }
 step 'throwaway arm64 build chroot'
 build_deps='build-essential meson ninja-build pkg-config git ca-certificates curl libjson-c-dev
 python3-pip python3-setuptools python3-dev python3-gi python3-protobuf
-libglib2.0-dev libgudev-1.0-dev libudev-dev
+libglib2.0-dev libgudev-1.0-dev libudev-dev systemd-dev
 libqmi-glib-dev libmbim-glib-dev libqrtr-glib-dev
 libprotobuf-c-dev protobuf-c-compiler protobuf-compiler
 libpolkit-gobject-1-dev'
@@ -269,7 +269,7 @@ exit 0
 POSTINST
 
 package_tree /build/stage-hexagonrpcd hexagonrpcd "$hexagonrpc_ver-gts9wifi1" \
-	'libc6, adduser' \
+	'libc6, adduser, libjson-c5' \
 	'Qualcomm FastRPC daemon exposing the DSP sensor protection domain' \
 	"$buildroot/build/stage-hexagonrpcd-DEBIAN"
 

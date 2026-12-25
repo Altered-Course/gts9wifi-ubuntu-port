@@ -27,13 +27,9 @@ SUDO=sudo; [ "$(id -u)" != 0 ] || SUDO=
 export DEBIAN_FRONTEND=noninteractive
 $SUDO apt-get update -qq
 $SUDO apt-get install -y -qq --no-install-recommends \
-	build-essential pkg-config ninja-build git ca-certificates python3 python3-venv \
+	build-essential meson pkg-config ninja-build git ca-certificates python3 \
 	libglib2.0-dev libqmi-glib-dev libmbim-glib-dev libprotobuf-c-dev protobuf-c-compiler protobuf-compiler \
 	python3-dev patchelf zstd
-
-# libssc 0.4.4 needs meson >= 1.4.
-python3 -m venv venv && venv/bin/pip install -q 'meson>=1.4'
-export PATH="$WORK/venv/bin:$PATH"
 
 rm -rf libssc stage stage-ssc out
 git clone --quiet --depth 1 --branch "v$LIBSSC_VERSION" https://codeberg.org/DylanVanAssche/libssc.git libssc
