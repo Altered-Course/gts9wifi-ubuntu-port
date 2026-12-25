@@ -54,6 +54,11 @@ cleanup() {
 }
 trap cleanup EXIT
 
+for _ in 1 2 3 4 5; do
+	[ -b "${loop}p1" ] && [ -b "${loop}p2" ] && [ -b "${loop}p3" ] && break
+	partx -u "$loop" 2>/dev/null || true
+	sleep 1
+done
 mkfs.vfat -F 32 -n GTS9W_BACK "${loop}p1" >/dev/null
 mkfs.ext4 -q -L GTS9W_BOOT "${loop}p2"
 mkfs.ext4 -q -L GTS9W_ROOT "${loop}p3"

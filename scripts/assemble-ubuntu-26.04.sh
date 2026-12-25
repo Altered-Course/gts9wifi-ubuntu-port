@@ -453,7 +453,7 @@ fi
 run_root env GTS9WIFI_ROOT="$root" bash "$repo_dir/scripts/build-gts9wifi-sd-image.sh"
 
 echo "== 6/6 Packing flashable TWRP / OrangeFox / Magisk installer zip"
-GTS9WIFI_ROOT="$root" bash "$repo_dir/scripts/build-gts9wifi-installer-zip.sh" "$tag"
+PATH="$PATH:/usr/sbin:/sbin" GTS9WIFI_ROOT="$root" bash "$repo_dir/scripts/build-gts9wifi-installer-zip.sh" "$tag"
 
 final_zip="$root/build/gts9wifi-installer/ubuntu-gts9wifi-$tag-installer.zip"
 echo ""

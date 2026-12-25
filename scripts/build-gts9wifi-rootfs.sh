@@ -497,6 +497,7 @@ fi
 echo "== 5/6 initramfs for $krel"
 for d in proc sys dev; do mount --bind "/$d" "$rootfs/$d"; done
 trap 'for d in dev sys proc; do umount "$rootfs/$d" 2>/dev/null || true; done; rm -rf "$hooks"' EXIT
+rm -f "$rootfs/boot/initrd.img-$krel"
 chroot "$rootfs" update-initramfs -c -k "$krel"
 for d in dev sys proc; do umount "$rootfs/$d"; done
 lsinitramfs "$rootfs/boot/initrd.img-$krel" | grep -cE 'a740_sqe|gmu_gen70200|a740_zap' | \
