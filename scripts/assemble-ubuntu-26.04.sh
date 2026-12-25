@@ -18,23 +18,28 @@
 #   bash scripts/assemble-ubuntu-26.04.sh [OPTIONS]
 #
 # Options:
-#   --tag TAG              Release tag to download (default: v26.04-pre1)
-#   --repo OWNER/REPO      GitHub repo hosting the release
-#                          (default: Altered-Course/gts9wifi-ubuntu-port)
-#   --firmware-tar PATH    Path to firmware-gts9wifi-from-fedora-sd.tar.gz
-#   --sensor-tar PATH      Path to sensor-hexagonfs-gts9wifi.tar.gz
-#   --no-chiaki            Omit chiaki-ng Flatpak (saves ~150 MB & build time)
-#   --skip-deps            Skip apt-get install of host dependencies
-#   --skip-bootstrap       Reuse existing rootfs package install (SKIP_BOOTSTRAP=1)
-#   -h, --help             Show this help
+#   --tag TAG                 Release tag to download (default: v26.04-pre1)
+#   --repo OWNER/REPO         GitHub repo hosting the release
+#                             (default: Altered-Course/gts9wifi-ubuntu-port)
+#   --firmware-tar PATH       Path to firmware-gts9wifi-from-fedora-sd.tar.gz
+#   --sensor-tar PATH         Path to sensor-hexagonfs-gts9wifi.tar.gz
+#   --firmware-from-zip PATH  Extract both firmware tarballs from a local
+#                             ubuntu-gts9wifi-*-installer.zip
+#   --fetch-firmware          Download upstream v0.5.2 installer zip (~1.8 GB,
+#                             SHA-256 verified) and extract both firmware
+#                             tarballs automatically (skips if already present)
+#   --no-chiaki               Omit chiaki-ng Flatpak (saves ~150 MB)
+#   --skip-deps               Skip apt-get install of host dependencies
+#   --skip-bootstrap          Reuse existing rootfs install (SKIP_BOOTSTRAP=1)
+#   -h, --help                Show this help
 #
 # Optional environment variables (passed through to build-gts9wifi-rootfs.sh):
-#   GTS9WIFI_PW            Login password for the Ubuntu user (prompted if unset)
-#   GTS9WIFI_USER          Ubuntu username (default: ubuntu)
-#   GTS9WIFI_TZ            Timezone (e.g. Europe/Istanbul; default: Etc/UTC)
-#   GTS9WIFI_LOCALE        Locale (e.g. tr_TR.UTF-8; default: en_US.UTF-8)
-#   GTS9WIFI_KEYMAP        Keyboard layout (e.g. tr; default: us)
-#   GTS9WIFI_ROOT          Workspace parent dir (default: parent of this repo)
+#   GTS9WIFI_PW               Login password for Ubuntu user (prompted if unset)
+#   GTS9WIFI_USER             Ubuntu username (default: ubuntu)
+#   GTS9WIFI_TZ               Timezone (e.g. Europe/Istanbul; default: Etc/UTC)
+#   GTS9WIFI_LOCALE           Locale (e.g. tr_TR.UTF-8; default: en_US.UTF-8)
+#   GTS9WIFI_KEYMAP           Keyboard layout (e.g. tr; default: us)
+#   GTS9WIFI_ROOT             Workspace parent dir (default: parent of this repo)
 set -euo pipefail
 
 repo_dir=$(cd "$(dirname "$0")/.." && pwd)
@@ -44,14 +49,19 @@ tag=${RELEASE_TAG:-v26.04-pre1}
 fedora_repo="https://github.com/C-neon/gts9wifi-fedora-linux.git"
 fedora_commit="ab123e7d1dbc0cbcd35661f9761197e977b15aa9"
 
+upstream_fw_zip_url="https://github.com/ygecesefa/gts9wifi-ubuntu-port/releases/download/v0.5.2/ubuntu-gts9wifi-v0.5.2-installer.zip"
+upstream_fw_zip_sha="d91c11dee5b5b99bf7bf9c73f43372e66a15480c9e55679fafb534c1c4598efc"
+
 fw_tar=${FIRMWARE_TARBALL:-$root/backups/firmware/firmware-gts9wifi-from-fedora-sd.tar.gz}
 sensor_tar=${SENSOR_TREE_TARBALL:-$root/backups/firmware/sensor-hexagonfs-gts9wifi.tar.gz}
+fw_from_zip=""
+fetch_firmware=0
 chiaki=${GTS9WIFI_CHIAKI:-1}
 skip_deps=0
 skip_bootstrap=${SKIP_BOOTSTRAP:-0}
 
 usage() {
-	sed -n '2,37p' "$0" | sed 's/^# \{0,1\}//'
+	sed -n '2,43p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 while [ $# -gt 0 ]; do
@@ -60,6 +70,8 @@ while [ $# -gt 0 ]; do
 		--repo) gh_repo=${2:?missing value for --repo}; shift 2 ;;
 		--firmware-tar) fw_tar=${2:?missing value for --firmware-tar}; shift 2 ;;
 		--sensor-tar) sensor_tar=${2:?missing value for --sensor-tar}; shift 2 ;;
+		--firmware-from-zip) fw_from_zip=${2:?missing value for --firmware-from-zip}; shift 2 ;;
+		--fetch-firmware) fetch_firmware=1; shift ;;
 		--no-chiaki) chiaki=0; shift ;;
 		--skip-deps) skip_deps=1; shift ;;
 		--skip-bootstrap) skip_bootstrap=1; shift ;;
@@ -174,7 +186,100 @@ if ! "$root/build/gts9wifi-installer/gts9w-tool" >/dev/null 2>&1; then
 	fi
 fi
 
-# 5. Check proprietary firmware tarballs + Ubuntu login password
+# 5. Extract proprietary firmware tarballs if requested, then verify they exist
+extract_firmware_from_zip() {
+	local src_zip=$1
+	[ -f "$src_zip" ] || { echo "installer zip not found: $src_zip" >&2; exit 1; }
+	if ! run_root losetup -f >/dev/null 2>&1; then
+		echo "losetup -f failed: loop devices (/dev/loop*) are required to extract firmware from $src_zip." >&2
+		exit 1
+	fi
+
+	local fw_items=() p z req
+	_fw_tmp=$(mktemp -d "${TMPDIR:-/tmp}/gts9wifi-fw-extract.XXXXXX")
+	_fw_loop=""
+	_fw_mnt="$_fw_tmp/mnt"
+	mkdir -p "$_fw_mnt"
+
+	cleanup_fw_extract() {
+		[ -n "${_fw_mnt:-}" ] && run_root umount "$_fw_mnt" 2>/dev/null || true
+		[ -n "${_fw_loop:-}" ] && run_root losetup -d "$_fw_loop" 2>/dev/null || true
+		[ -n "${_fw_tmp:-}" ] && rm -rf "$_fw_tmp"
+		_fw_mnt="" _fw_loop="" _fw_tmp=""
+	}
+	trap cleanup_fw_extract EXIT
+
+	echo "== Extracting sd.img from $(basename "$src_zip") (temporary)"
+	unzip -p "$src_zip" gts9wifi/sd.img.zst | zstd -dc > "$_fw_tmp/sd.img"
+
+	_fw_loop=$(run_root losetup --show -f -P -r "$_fw_tmp/sd.img")
+	for _ in 1 2 3 4 5; do
+		[ -b "${_fw_loop}p3" ] && break
+		run_root partx -u "$_fw_loop" 2>/dev/null || true
+		sleep 1
+	done
+	[ -b "${_fw_loop}p3" ] || { echo "partition ${_fw_loop}p3 did not appear for $src_zip" >&2; exit 1; }
+
+	run_root mount -o ro,noload "${_fw_loop}p3" "$_fw_mnt"
+
+	for req in \
+		"$_fw_mnt/usr/lib/firmware/qcom/a740_sqe.fw" \
+		"$_fw_mnt/usr/lib/firmware/qcom/gmu_gen70200.bin" \
+		"$_fw_mnt/usr/lib/firmware/qcom/a740_zap.mdt" \
+		"$_fw_mnt/usr/lib/firmware/ath11k/WCN6855/hw2.1/board-2.bin" \
+		"$_fw_mnt/usr/share/qcom/sm8550/Samsung/gts9wifi"; do
+		[ -e "$req" ] || { echo "expected firmware path missing inside $src_zip: $req" >&2; exit 1; }
+	done
+
+	for p in \
+		qcom/sm8550 qcom/vpu qcom/a740_sqe.fw qcom/gmu_gen70200.bin \
+		ath11k/WCN6855 qca cirrus regulatory.db regulatory.db.p7s; do
+		[ -e "$_fw_mnt/usr/lib/firmware/$p" ] && fw_items+=("$p")
+	done
+	for z in "$_fw_mnt"/usr/lib/firmware/qcom/a740_zap.*; do
+		[ -e "$z" ] && fw_items+=("qcom/$(basename "$z")")
+	done
+
+	mkdir -p "$(dirname "$fw_tar")" "$(dirname "$sensor_tar")"
+	echo "== Packing $(basename "$fw_tar")"
+	run_root tar -C "$_fw_mnt/usr/lib/firmware" --numeric-owner -czf "$fw_tar.tmp" "${fw_items[@]}"
+	if [ "$(id -u)" -ne 0 ]; then
+		run_root chown "$(id -u):$(id -g)" "$fw_tar.tmp"
+	fi
+	mv -f "$fw_tar.tmp" "$fw_tar"
+
+	echo "== Packing $(basename "$sensor_tar")"
+	run_root tar -C "$_fw_mnt/usr/share/qcom/sm8550/Samsung" --numeric-owner -czf "$sensor_tar.tmp" gts9wifi
+	if [ "$(id -u)" -ne 0 ]; then
+		run_root chown "$(id -u):$(id -g)" "$sensor_tar.tmp"
+	fi
+	mv -f "$sensor_tar.tmp" "$sensor_tar"
+
+	cleanup_fw_extract
+	trap - EXIT
+}
+
+if [ ! -f "$fw_tar" ] || [ ! -f "$sensor_tar" ]; then
+	if [ -n "$fw_from_zip" ]; then
+		extract_firmware_from_zip "$fw_from_zip"
+	elif [ "$fetch_firmware" -eq 1 ]; then
+		cached_zip="$root/backups/firmware/ubuntu-gts9wifi-v0.5.2-installer.zip"
+		if [ -f "$cached_zip" ] && [ "$(sha256sum "$cached_zip" | cut -d' ' -f1)" = "$upstream_fw_zip_sha" ]; then
+			echo "== Using cached $(basename "$cached_zip")"
+		else
+			echo "== Fetching upstream v0.5.2 installer zip (~1.8 GB) for firmware extraction"
+			curl -fL --retry 5 -# -o "$cached_zip" "$upstream_fw_zip_url"
+			actual_zip_sha=$(sha256sum "$cached_zip" | cut -d' ' -f1)
+			if [ "$actual_zip_sha" != "$upstream_fw_zip_sha" ]; then
+				echo "SHA-256 mismatch for $cached_zip (expected $upstream_fw_zip_sha, got $actual_zip_sha)" >&2
+				rm -f "$cached_zip"
+				exit 1
+			fi
+		fi
+		extract_firmware_from_zip "$cached_zip"
+	fi
+fi
+
 missing_fw=0
 for f in "$fw_tar" "$sensor_tar"; do
 	if [ ! -f "$f" ]; then
@@ -188,14 +293,16 @@ if [ "$missing_fw" -ne 0 ]; then
 All open-source artifacts from $tag are downloaded and staged in:
   $root/build/
 
-Before the rootfs can be assembled, place your tablet's two proprietary
-firmware tarballs at:
-  1. $fw_tar
-  2. $sensor_tar
-(Or pass --firmware-tar PATH and --sensor-tar PATH.)
+Before the rootfs can be assembled, supply your tablet's two proprietary
+firmware tarballs in one of these ways:
+  - Pass --fetch-firmware (downloads upstream v0.5.2 installer zip and
+    extracts both tarballs automatically on your PC), OR
+  - Pass --firmware-from-zip /path/to/ubuntu-gts9wifi-v0.5.2-installer.zip, OR
+  - Place both files manually at:
+      1. $fw_tar
+      2. $sensor_tar
 
-See docs/gts9wifi/BUILDING.md for details, then re-run this script —
-already-downloaded release files will be reused automatically.
+Already-downloaded release files are cached and will be reused on re-run.
 EOF
 	exit 1
 fi

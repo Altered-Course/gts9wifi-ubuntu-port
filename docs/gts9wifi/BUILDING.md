@@ -71,13 +71,18 @@ automatically (works on both arm64 Linux and x86_64 Linux / WSL2 via
 `qemu-user-static`):
 
 ```sh
+# Automatic (also downloads upstream v0.5.2 installer zip locally to extract
+# the device firmware & sensor tarballs — no root or 24.04 install required):
+bash scripts/assemble-ubuntu-26.04.sh --fetch-firmware
+
+# Or with your own already-extracted firmware tarballs:
 bash scripts/assemble-ubuntu-26.04.sh \
     --firmware-tar /path/to/firmware-gts9wifi-from-fedora-sd.tar.gz \
     --sensor-tar   /path/to/sensor-hexagonfs-gts9wifi.tar.gz
 ```
 
-See `bash scripts/assemble-ubuntu-26.04.sh --help` for timezone/locale,
-`--no-chiaki`, and `--tag` options.
+See `bash scripts/assemble-ubuntu-26.04.sh --help` for `--firmware-from-zip`,
+timezone/locale, `--no-chiaki`, and `--tag` options.
 
 ## Build (from source)
 
