@@ -29,7 +29,8 @@
 #                             SHA-256 verified) and extract both firmware
 #                             tarballs automatically (skips if already present)
 #   --no-chiaki               Omit chiaki-ng Flatpak (saves ~150 MB)
-#   --skip-deps               Skip apt-get install of host dependencies
+#   --no-galaxydeck           Omit GalaxyDeck (Turnip, gamescope, gyropad, Steam)
+#   --skip-deps               Skip apt-get/pacman install of host dependencies
 #   --skip-bootstrap          Reuse existing rootfs install (SKIP_BOOTSTRAP=1)
 #   -h, --help                Show this help
 #
@@ -63,7 +64,7 @@ skip_deps=0
 skip_bootstrap=${SKIP_BOOTSTRAP:-0}
 
 usage() {
-	sed -n '2,43p' "$0" | sed 's/^# \{0,1\}//'
+	sed -n '2,44p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 while [ $# -gt 0 ]; do
@@ -75,6 +76,7 @@ while [ $# -gt 0 ]; do
 		--firmware-from-zip) fw_from_zip=${2:?missing value for --firmware-from-zip}; shift 2 ;;
 		--fetch-firmware) fetch_firmware=1; shift ;;
 		--no-chiaki) chiaki=0; shift ;;
+		--no-galaxydeck) galaxydeck=0; shift ;;
 		--skip-deps) skip_deps=1; shift ;;
 		--skip-bootstrap) skip_bootstrap=1; shift ;;
 		-h|--help) usage; exit 0 ;;
@@ -171,9 +173,15 @@ curl -fL --retry 5 -sS -o "$rel_dir/SHA256SUMS" "$base_url/SHA256SUMS"
 
 while read -r expected fname; do
 	[ -n "${fname:-}" ] || continue
-	# Skip chiaki-ng (~126 MB) if the user passed --no-chiaki.
+	# Skip optional payloads when disabled.
 	if [ "$chiaki" != "1" ] && [ "$fname" = "chiaki-ng-gts9wifi.flatpak" ]; then
 		continue
+	fi
+	if [ "$galaxydeck" != "1" ]; then
+		case "$fname" in
+			gts9wifi-turnip-*.tar.zst|gts9wifi-gamescope-*.tar.zst|gts9wifi-gyropad-*.tar.zst)
+				continue ;;
+		esac
 	fi
 	target="$rel_dir/$fname"
 	if [ -f "$target" ] && [ "$(sha256sum "$target" | cut -d' ' -f1)" = "$expected" ]; then
@@ -466,4 +474,7 @@ if [ "$galaxydeck" = "1" ]; then
 	echo "GalaxyDeck (Turnip, gamescope, gyropad, Steam launcher, Game Manager)"
 	echo "is already baked into the image."
 fi
+echo ""
+echo "Tip: once you copy the zip, you can reclaim ~10+ GB by removing"
+echo "  $root/build/gts9wifi-sd.img"
 echo "=================================================================="

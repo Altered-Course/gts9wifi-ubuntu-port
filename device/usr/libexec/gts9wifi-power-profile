@@ -21,8 +21,8 @@ from gi.repository import Gio, GLib
 CPUFREQ = Path('/sys/devices/system/cpu/cpufreq')
 NET_CLASS = Path('/sys/class/net')
 PROC = Path('/proc')
-NAME = 'net.hadess.PowerProfiles'
-OBJECT = '/net/hadess/PowerProfiles'
+NAME = 'org.freedesktop.UPower.PowerProfiles'
+OBJECT = '/org/freedesktop/UPower/PowerProfiles'
 COMPOSITOR_UCLAMP_MIN = 350
 
 # Target caps (kHz) in power-saver mode; matched to the closest available OPP

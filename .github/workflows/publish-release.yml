@@ -83,13 +83,23 @@ jobs:
           - **GalaxyDeck / gaming extras:** \`gts9wifi-turnip-*.tar.zst\`, \`gts9wifi-gamescope-*.tar.zst\`, \`gts9wifi-gyropad-*.tar.zst\`, \`chiaki-ng-gts9wifi.flatpak\`
           - **Checksums:** \`SHA256SUMS\`
 
-          ### Staging for final rootfs / installer assembly
-          Place the unpacked files under \`\$GTS9WIFI_ROOT/build/\` before running \`scripts/build-gts9wifi-rootfs.sh\`, \`scripts/build-gts9wifi-bundle.sh\`, and \`scripts/build-gts9wifi-installer.sh\` (see \`docs/gts9wifi/BUILDING.md\`):
+          ### Assemble the flashable installer zip (recommended)
+          Clone the repository and run the one-command assembly script (works on **Debian/Ubuntu**, **Arch Linux**, and **WSL2**; no local compilation):
+          \`\`\`sh
+          git clone -b ubuntu-26.04 https://github.com/${GITHUB_REPOSITORY}.git
+          cd gts9wifi-ubuntu-port
+          bash scripts/assemble-ubuntu-26.04.sh --tag ${TAG} --fetch-firmware
+          \`\`\`
+          Pass \`--firmware-tar\` and \`--sensor-tar\` instead of \`--fetch-firmware\` if you already extracted your tablet's firmware tarballs (see \`docs/gts9wifi/BUILDING.md\`).
+
+          ### Manual staging paths (advanced)
+          If running the individual scripts by hand under \`\$GTS9WIFI_ROOT/build/\` (\`build-gts9wifi-rootfs.sh\`, \`build-gts9wifi-bundle.sh\`, \`build-gts9wifi-sd-image.sh\`, \`build-gts9wifi-installer-zip.sh\`):
           - Extract \`gts9wifi-kernel-out.tar.zst\` → \`build/gts9wifi-kernel/out/\`
           - Copy all \`*.deb\` → \`build/gts9wifi-ultra/out/packages/\`
           - Extract \`gts9wifi-fingerprint-out.tar.zst\` → \`build/gts9wifi-ultra/out/fingerprint/\`
-          - Extract \`gts9wifi-recovery-loader.tar.zst\` → \`build/gts9wifi-recovery-loader/\`
-          - Copy \`chiaki-ng-gts9wifi.flatpak\` → \`build/chiaki-ng/chiaki-ng-gts9wifi.flatpak\` (or pass \`GTS9WIFI_CHIAKI=0\`)
+          - Extract \`gts9wifi-recovery-loader.tar.zst\` → \`build/gts9wifi-installer/\`
+          - Copy \`chiaki-ng-gts9wifi.flatpak\` → \`build/chiaki-ng/chiaki-ng-gts9wifi.flatpak\` (or set \`GTS9WIFI_CHIAKI=0\`)
+          - Copy \`gts9wifi-turnip-*.tar.zst\` → \`build/turnip/art/release/\`, \`gts9wifi-gamescope-*.tar.zst\` → \`build/gamescope/out/\`, \`gts9wifi-gyropad-*.tar.zst\` → \`build/gyropad/out/\` (each with its own \`SHA256SUMS\`, or set \`GTS9WIFI_GALAXYDECK=0\`)
           EOF
 
           if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then

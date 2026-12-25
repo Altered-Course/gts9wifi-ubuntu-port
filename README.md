@@ -36,8 +36,16 @@ You need:
 - either a custom recovery with `adb sideload` and a PC with `adb`, or Magisk
   (Magisk 28+ for the action button) with about 5 GB free internal storage
 
-Download `ubuntu-gts9wifi-<version>-installer.zip` from
-[Releases](../../releases) and check it: `sha256sum -c *.sha256`.
+Assemble `ubuntu-gts9wifi-<version>-installer.zip` from the pre-built
+open-source ARM64 artifacts in [Releases](../../releases) (no local compilation;
+works on Debian/Ubuntu, Arch Linux, and WSL2 — see
+[BUILDING.md](docs/gts9wifi/BUILDING.md)):
+
+```sh
+bash scripts/assemble-ubuntu-26.04.sh --fetch-firmware
+```
+
+Or if you already have a built zip, verify it with `sha256sum -c *.sha256`.
 
 **From recovery:** put the card in, boot into recovery (*Volume Up + Power*),
 start *Apply update → Apply from ADB* (TWRP: *Advanced → ADB Sideload*), then on
@@ -200,9 +208,9 @@ an option to wake without the password.
   packages (`libssc`, `hexagonrpcd`, `iio-sensor-proxy`, `libcamera`, PipeWire
   `1.6.2` camera SPA, `libfprint` EL721, Mutter 18 presented bridge,
   `qcom-va-driver`), WirePlumber 0.5 camera rules, GNOME 50 schemas, Python
-  3.14 scripts, systemd 259 units, and the full `arm64` APT package set have
-  been compiled/verified in Ubuntu 26.04.1, but a full native `arm64` image
-  build and physical boot on an SM-X710 are still pending.
+  3.14 scripts, systemd 259 units, and a complete verified `arm64` rootfs,
+  boot bundle, microSD image, and installer zip have been built on Ubuntu
+  26.04.1, but physical boot validation on an SM-X710 is still pending.
 - **After an Android update without the Magisk module**, `android-restore.zip`
   holds the *old* Android boot images: install the zip from Magisk and keep
   the card to refresh it.

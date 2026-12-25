@@ -8,8 +8,11 @@ exact assets published in Releases.
 
 ```sh
 sudo apt install git make clang lld llvm bc flex bison libssl-dev libelf-dev \
-    python3 cpio lz4 zstd mmdebstrap rsync e2fsprogs fdisk dosfstools
+    python3 cpio lz4 zstd ffmpeg mmdebstrap initramfs-tools-core rsync \
+    e2fsprogs fdisk dosfstools
 ```
+
+*(On x86_64 Debian/Ubuntu hosts, also install `qemu-user-static binfmt-support arch-test`; on Arch Linux, `scripts/assemble-ubuntu-26.04.sh` installs the `pacman` equivalents and runs `mmdebstrap` in an ephemeral `ubuntu:26.04` container automatically.)*
 
 ## Sources
 
@@ -59,9 +62,10 @@ cd /tmp/x && sudo tar --sort=name --mtime='UTC 1970-01-01' --owner=0 --group=0 \
 Store it as `backups/firmware/sensor-hexagonfs-gts9wifi.tar.gz`
 (v0.2.0-pre2: sha256 `6b0e51d9640ce92da30540ad0ac3ac5269c7bbe16551632fa7245c16033dcf91`).
 
-You also need your own Android boot-set backup in `backups/android-<date>/`
-(see [DUALBOOT.md](DUALBOOT.md)); it is embedded in the rootfs for the
-Ubuntu → Android switch.
+*(Optional for personal images)*: you can also set `ANDROID_BACKUP_DIR` to embed
+your own Android boot-set backup; by default the installer zip backs up the
+tablet's Android boot partitions automatically on the device into
+`GTS9W_BACK/android-restore.zip` (see [DUALBOOT.md](DUALBOOT.md)).
 
 ## Quick assembly (from pre-built GitHub Release artifacts)
 
@@ -82,7 +86,7 @@ bash scripts/assemble-ubuntu-26.04.sh \
 ```
 
 See `bash scripts/assemble-ubuntu-26.04.sh --help` for `--firmware-from-zip`,
-timezone/locale, `--no-chiaki`, and `--tag` options.
+timezone/locale, `--no-chiaki`, `--no-galaxydeck`, and `--tag` options.
 
 ## Build (from source)
 
@@ -113,7 +117,7 @@ sudo bash scripts/build-gts9wifi-sd-image.sh
 
 # 6. installer zip (recovery zip + Magisk module): loader, then the zip
 bash scripts/build-gts9wifi-recovery-loader.sh
-bash scripts/build-gts9wifi-installer-zip.sh v0.6.0-<version>
+bash scripts/build-gts9wifi-installer-zip.sh v26.04-pre1
 ```
 
 Outputs:

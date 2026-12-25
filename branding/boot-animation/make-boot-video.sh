@@ -37,11 +37,16 @@ mkdir -p "$dest"
 : >"$dest/animations.list"
 while IFS='|' read -r id label start hold; do
 	[ -n "$id" ] || continue
-	vf="scale=2560:1440:flags=lanczos,unsharp=5:5:0.6:5:5:0.0"
-	[ "$hold" = 0 ] || vf="$vf,tpad=stop_mode=clone:stop_duration=$hold"
-	ffmpeg -nostdin -v error -y -ss "$start" -i "$here/$id.mp4" -an -vf "$vf" \
-		-c:v libx264 -preset slow -crf 16 -profile:v high -level 5.1 -pix_fmt yuv420p \
-		-movflags +faststart "$dest/$id.mp4"
+	if [ "${FORCE_BOOT_VIDEO:-0}" != 1 ] && [ -s "$dest/$id.mp4" ] && \
+		[ "$dest/$id.mp4" -nt "$here/$id.mp4" ] && [ "$dest/$id.mp4" -nt "$0" ]; then
+		echo "  cached: $dest/$id.mp4"
+	else
+		vf="scale=2560:1440:flags=lanczos,unsharp=5:5:0.6:5:5:0.0"
+		[ "$hold" = 0 ] || vf="$vf,tpad=stop_mode=clone:stop_duration=$hold"
+		ffmpeg -nostdin -v error -y -ss "$start" -i "$here/$id.mp4" -an -vf "$vf" \
+			-c:v libx264 -preset slow -crf 16 -profile:v high -level 5.1 -pix_fmt yuv420p \
+			-movflags +faststart "$dest/$id.mp4"
+	fi
 	printf '%s|%s\n' "$id" "$label" >>"$dest/animations.list"
 	du -h "$dest/$id.mp4"
 done <<EOF

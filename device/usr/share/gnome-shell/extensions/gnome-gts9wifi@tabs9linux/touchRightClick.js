@@ -250,7 +250,8 @@ export class TouchRightClick {
 
     _ensureVirtualPointer() {
         if (!this._virtualPointer) {
-            const seat = Clutter.get_default_backend().get_default_seat();
+            const backend = global.stage?.context?.get_backend?.() ?? Clutter.get_default_backend();
+            const seat = backend.get_default_seat();
             this._virtualPointer = seat.create_virtual_device(
                 Clutter.InputDeviceType.POINTER_DEVICE);
         }

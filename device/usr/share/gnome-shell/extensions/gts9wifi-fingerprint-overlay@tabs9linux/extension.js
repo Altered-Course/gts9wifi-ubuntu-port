@@ -659,7 +659,8 @@ export default class Gts9wifiFingerprintOverlay extends Extension {
     }
 
     _enableAuthKeyboard() {
-        this._seat = Clutter.get_default_backend().get_default_seat();
+        const backend = global.stage?.context?.get_backend?.() ?? Clutter.get_default_backend();
+        this._seat = backend.get_default_seat();
         this._keyboardsDirty = true;
         this._physicalKeyboard = null;
         this._keyboardsNextScan = 0;
