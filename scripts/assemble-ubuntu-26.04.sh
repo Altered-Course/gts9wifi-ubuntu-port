@@ -112,8 +112,8 @@ if [ "$skip_deps" -eq 0 ]; then
 			mmdebstrap initramfs-tools-core e2fsprogs fdisk dosfstools ca-certificates
 		)
 		if [ "$host_arch" != "aarch64" ]; then
-			echo "   host arch is $host_arch; adding qemu-user-static + binfmt-support for arm64 chroot"
-			pkgs+=(qemu-user-static binfmt-support)
+			echo "   host arch is $host_arch; adding qemu-user-static + binfmt-support + arch-test for arm64 chroot"
+			pkgs+=(qemu-user-static binfmt-support arch-test)
 		fi
 		# Debian hosts need ubuntu-archive-keyring to verify Ubuntu 26.04 mirrors.
 		if apt-cache show ubuntu-archive-keyring >/dev/null 2>&1; then
@@ -407,7 +407,7 @@ else
 		-e GTS9WIFI_TZ="${GTS9WIFI_TZ:-Etc/UTC}" \
 		-e SKIP_BOOTSTRAP="$skip_bootstrap" \
 		docker.io/library/ubuntu:26.04 \
-		bash -lc "set -euo pipefail; apt-get update -qq && apt-get install -y -qq --no-install-recommends mmdebstrap curl gnupg ca-certificates python3 cpio lz4 zstd xz-utils rsync initramfs-tools-core >/dev/null; bash '$repo_dir/scripts/build-gts9wifi-rootfs.sh'"
+		bash -lc "set -euo pipefail; export DEBIAN_FRONTEND=noninteractive; apt-get update -qq && apt-get install -y -qq --no-install-recommends mmdebstrap arch-test curl gnupg ca-certificates python3 cpio lz4 zstd xz-utils rsync initramfs-tools-core >/dev/null; bash '$repo_dir/scripts/build-gts9wifi-rootfs.sh'"
 fi
 
 GTS9WIFI_ROOT="$root" bash "$repo_dir/scripts/build-gts9wifi-bundle.sh"
