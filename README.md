@@ -122,15 +122,15 @@ Legend: ✅ works, tested on the tablet · 🟡 partial or not retested · ❌ n
 | Display (ANA38407, 2560×1600) | ✅ | GNOME on Wayland, backlight, rotation |
 | Touchscreen (FTS1BA90A) | ✅ | multitouch; double tap to wake (< 1 s) |
 | S Pen (WEZ01) | ✅ | pressure, hover, **tilt** |
-| GPU (Adreno 740) | ✅ | Freedreno / Turnip, Mesa 26.0, Vulkan 1.4; games use a separate Turnip 26.3 ([packaging/turnip](packaging/turnip/)) |
+| GPU (Adreno 740) | ✅ | Freedreno / Turnip, Mesa 26.2, Vulkan 1.4; games use a separate Turnip 26.3 ([packaging/turnip](packaging/turnip/)) |
 | Wi-Fi (WCN6855) | ✅ | 2.4 and 5 GHz, with the tablet's tuned board data |
 | Bluetooth | ✅ | the tablet's own address, read from EFS |
 | Audio | ✅ | speakers (CS35L45), microphone |
 | Battery and charging | ✅ | **80 % charge limit and charge bypass** (Tab9 Extras app) |
-| Cameras (front, rear) | 🟡 | libcamera + PipeWire 1.6 + WirePlumber 0.5, GNOME Snapshot (rebased for 26.04, needs tablet retest) |
+| Cameras (front, rear) | 🟡 | libcamera 0.7 + PipeWire 1.6 + WirePlumber 0.5, GNOME Snapshot (compiled & loaded in 26.04, needs tablet retest) |
 | Rear autofocus | ✅ | continuous AF on the DW9808 lens |
 | Hardware video | ✅ | system-wide VA-API via `qcom-va-driver` (`msm_drv_video.so` → iris VPU): H.264, HEVC, VP9, and **AV1** decode in Firefox, Chromium (`.deb`), and GStreamer / Showtime; H.264 and HEVC encode ([packaging/qcom-va-driver](packaging/qcom-va-driver/)) |
-| Sensors | ✅ | auto-rotation, ambient light, compass |
+| Sensors | 🟡 | auto-rotation, ambient light, compass (`libssc` / `hexagonrpcd` / `iio-sensor-proxy 3.9` compiled in 26.04, needs tablet retest) |
 | Suspend / wake | ✅ | power key suspends and wakes instantly; hold for Restart / Power Off |
 | Book cover | ✅ | closing sleeps, opening wakes; a cover closed over a sleeping tablet no longer wakes it (v0.5.1) |
 | Steam (ARM64) + Proton | ✅ | Valve's ARM64 client, Windows games via Proton (ARM64); Big Picture at login in gamescope ([packaging/steam](packaging/steam/)) |
@@ -138,7 +138,7 @@ Legend: ✅ works, tested on the tablet · 🟡 partial or not retested · ❌ n
 | PS5/PS4 Remote Play | ✅ | chiaki-ng with iris hardware decoding; *Fullscreen* in the stream menu, **L2+R2+L3+R3** toggles full screen ([packaging/chiaki-ng](packaging/chiaki-ng/)) |
 | Controllers | ✅ | DualSense, Xbox, USB pads; **tablet motion as controller gyro** (virtual DualSense, ~200 Hz) for pads without gyro ([packaging/gyropad](packaging/gyropad/)) |
 | Emulators | ✅ | installed on request: RetroArch, DuckStation, Play!, RPCS3, PPSSPP, Dolphin, Ryujinx, Eden, xemu, melonDS, Flycast, MAME |
-| Fingerprint (under-display EL721) | 🟡 | unlock, sudo, polkit; ported to GNOME 50 / Mutter 18 + `libfprint 1.95.1+`, needs tablet retest |
+| Fingerprint (under-display EL721) | 🟡 | unlock, sudo, polkit; ported to GNOME 50 / Mutter 18 + `libfprint 1.95.1+` (`libgusb2a`), compiled & verified against `fprintd 1.94.5` ABI in 26.04, needs tablet retest |
 | On-screen keyboard | ✅ | GTK, Chromium, Firefox; floating keyboard button for X11 apps |
 | `/vendor` | ✅ | mapped read-only from Android's `super` (firmware source); ext4 or erofs |
 | USB host, docks, DisplayPort | 🟡 | drivers from the Fedora port; not tested on Ubuntu yet — reports welcome |
@@ -146,12 +146,15 @@ Legend: ✅ works, tested on the tablet · 🟡 partial or not retested · ❌ n
 > ⚠️ **Do not accept distro release upgrades (`do-release-upgrade`)**: this
 > image carries locally built packages (cameras, fingerprint, VA-API, sensors)
 > that an in-place distro upgrade replaces. `/etc/update-manager/release-upgrades`
-> sets `Prompt=never`; future Ubuntu releases ship as new images instead.
+> sets `Prompt=never`, and `/etc/apt/preferences.d/gts9wifi-*` pins out
+> `dracut` (preserving `initramfs-tools` legacy-LZ4 initramfs) and blocks
+> Ubuntu archive overwrites of the patched fingerprint, sensor, and camera
+> packages. Future Ubuntu releases ship as new images instead.
 > **Ubuntu 26.04 (`resolute`) port:** rebases the image onto Ubuntu 26.04 LTS
-> (GNOME 50, Mutter 18, PipeWire 1.6, WirePlumber 0.5, Mesa 26.0, Ptyxis,
-> Showtime) on top of PR #3 (SM8550-AC 3.36 GHz / 719 MHz boost, system-wide
-> `qcom-iris` VA-API replacing the patched FFmpeg stack, 120 Hz pacing, and
-> fingerprint/Magisk fixes).
+> (GNOME 50, Mutter 18, PipeWire 1.6, WirePlumber 0.5, Mesa 26.2, Python 3.14,
+> Ptyxis, Showtime) on top of PR #3 (SM8550-AC 3.36 GHz / 719 MHz boost,
+> system-wide `qcom-iris` VA-API replacing the patched FFmpeg stack, 120 Hz
+> pacing, and fingerprint/Magisk fixes).
 > **v0.5.2** ([release notes](docs/gts9wifi/RELEASE-NOTES-v0.5.2.md)): adds
 > experimental installer and dual-boot support for the Galaxy Tab S9 5G
 > (`SM-X716` / `gts9`, Wi-Fi/BT only in Ubuntu; same Ubuntu image as v0.5.1).
@@ -193,10 +196,13 @@ an option to wake without the password.
 
 ## Known issues
 
-- **Ubuntu 26.04 (`resolute`) build not yet hardware-validated**: the 26.04
-  scripts, PipeWire 1.6 / WirePlumber 0.5 camera stack, Mutter 18 presented
-  bridge, and `qcom-va-driver` `.deb` packaging still require a full arm64
-  build and physical verification on an SM-X710.
+- **Ubuntu 26.04 (`resolute`) build not yet hardware-validated**: all custom
+  packages (`libssc`, `hexagonrpcd`, `iio-sensor-proxy`, `libcamera`, PipeWire
+  `1.6.2` camera SPA, `libfprint` EL721, Mutter 18 presented bridge,
+  `qcom-va-driver`), WirePlumber 0.5 camera rules, GNOME 50 schemas, Python
+  3.14 scripts, systemd 259 units, and the full `arm64` APT package set have
+  been compiled/verified in Ubuntu 26.04.1, but a full native `arm64` image
+  build and physical boot on an SM-X710 are still pending.
 - **After an Android update without the Magisk module**, `android-restore.zip`
   holds the *old* Android boot images: install the zip from Magisk and keep
   the card to refresh it.
@@ -225,14 +231,18 @@ its reason and origin), on top of the Fedora port's kernel recipe:
 | 0015 | q6v5: mask the ready IRQ after the first signal |
 | 0016 | qcomtee: large objects (fingerprint secure apps) |
 | 0017 | FTS1BA90A: fingerprint area events for the under-display sensor |
+| 0018 | DTS: book cover hall switch wakes only on cover open (not cover close) |
+| 0019–0021 | SM8550-AC Galaxy boost OPPs (3.36 GHz CPU7, 719 MHz Adreno 740) and boost-independent frequency scaling |
+| 0022 | Qualcomm Iris VPU: VA-API decode-order output, larger CAPTURE pools, deblocking controls, and AV1 NOSHOW buffer recycling |
 
 Userspace (in [device/](device), installed by
 `scripts/build-gts9wifi-rootfs.sh`): power-key service, RTC-offset clock,
 Bluetooth address, `/vendor` mapping, sensor start ordering, camera CCI
-autosuspend rule, fingerprint secure start and GNOME overlay, the Tab9 Extras
-settings app (charge limit, bypass, double tap, keyboard button), on-screen
-keyboard fixes, the switch scripts ([dualboot/](dualboot)) and the recovery
-zips ([installer/](installer)).
+autosuspend rule, WirePlumber 0.5 camera rules, APT pins (`dracut`, fingerprint,
+sensors, cameras), fingerprint secure start and GNOME 50 overlay, the Tab9
+Extras settings app (charge limit, bypass, double tap, keyboard button),
+on-screen keyboard fixes, the switch scripts ([dualboot/](dualboot)) and the
+recovery zips ([installer/](installer)).
 
 | S9 Ultra port (fork base) | S9 Wi-Fi (SM-X710), this port |
 |---|---|
@@ -277,13 +287,20 @@ data or need to reflash your tablet.
 
 This port would not exist without the work of:
 
+- **@ygecesefa** ([gts9wifi-ubuntu-port](https://github.com/ygecesefa/gts9wifi-ubuntu-port)) —
+  the upstream Ubuntu 24.04 port for the SM-X710 (installer, dual-boot,
+  GalaxyDeck, boot animation, and tablet hardware bring-up) that this 26.04
+  port is forked from.
+- **@D6rkN2ss** (upstream PR `#3`) — SM8550-AC 3.36 GHz / 719 MHz Galaxy
+  boost, `qcom-iris` VA-API kernel backport & userspace integration, 120 Hz
+  pacing, and fingerprint/Magisk fixes.
 - **@nacht20-de** ([gts9wifi-fedora-linux](https://github.com/nacht20-de/gts9wifi-fedora-linux),
   nacht18 on XDA) — the Fedora port for this very tablet: the mainline kernel
   recipe, the X710 drivers and device tree, the device services and the
   firmware research. The kernel side here starts from it.
 - **@agcarbajo** ([ubuntu-galaxy-tab-s9-ultra](https://github.com/agcarbajo/ubuntu-galaxy-tab-s9-ultra)) —
-  the Ubuntu port for the S9 Ultra; this repository is a fork of it. Build
-  tooling, SM8550 work, libcamera autofocus, sensors, mutter and the
+  the Ubuntu port for the S9 Ultra; the upstream repository is a fork of it.
+  Build tooling, SM8550 work, libcamera autofocus, sensors, mutter and the
   fingerprint stack come from there.
 - **@Azkali** ([gts9wifi-firmware](https://github.com/Azkali/gts9wifi-firmware)) —
   fellow Tab S9 porter, whose mainline tree and firmware research helped the
@@ -291,9 +308,12 @@ This port would not exist without the work of:
 - **@rainbowdashh** ([android_device_samsung_gts9wifi](https://github.com/rainbowdashh/android_device_samsung_gts9wifi)) —
   the gts9wifi TWRP device tree and partition map; the base of the OrangeFox
   recovery.
+- **Radxa** ([radxa-pkg/qcom-va-driver](https://github.com/radxa-pkg/qcom-va-driver)) —
+  the `qcom-iris` VA-API driver powering system-wide hardware video decode and
+  encode ([packaging/qcom-va-driver](packaging/qcom-va-driver/)).
 - **@lrusak** (Lukas Rusak) and [LibreELEC](https://github.com/LibreELEC/LibreELEC.tv) —
-  the FFmpeg V4L2 M2M DRM PRIME series behind Firefox's hardware video
-  ([packaging/ffmpeg](packaging/ffmpeg/)).
+  the FFmpeg V4L2 M2M DRM PRIME patches used by the `chiaki-ng` Flatpak build
+  ([packaging/chiaki-ng](packaging/chiaki-ng/)).
 - **@streetpea** ([chiaki-ng](https://github.com/streetpea/chiaki-ng)) —
   PS4/PS5 Remote Play, patched here for iris ([packaging/chiaki-ng](packaging/chiaki-ng/)).
 - **@osm0sis** — AnyKernel3, the model for the recovery zips' loader layout.
