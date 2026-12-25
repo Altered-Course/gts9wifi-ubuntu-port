@@ -1,24 +1,25 @@
 #!/bin/bash
-# Build the camera userspace that Noble does not provide at a usable version.
+# Build the camera userspace that Resolute (26.04) does not ship with our
+# tablet-specific patches.
 #
-# The SM8550 CAMSS graph needs libcamera's current simple pipeline and software
-# ISP. Enable its GPU backend with the full-field-of-view and lifetime fixes.
-# Noble's libcamera 0.2 predates that support. PipeWire 1.0.5
-# also needs seven small backports so its SPA plugin can consume libcamera 0.7
-# controls, packed RGB buffers and the safe request-reuse lifecycle.
+# The SM8550 CAMSS graph needs libcamera's simple pipeline and GPU software ISP
+# with our HI1337/HI847 gain helpers, software autofocus, full-FOV softisp, and
+# CAMSS link-reset patches. PipeWire 1.6.2 already includes upstream libcamera
+# 0.7 support, packed RGB mapping, request reuse, and data-loop completions, so
+# only the single tablet-specific video-transform suppression patch remains.
 set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
 base=${UBUNTU_WORKDIR:-/root/ubuntu-gts9u}
 buildroot=${BUILDROOT_DIR:-$base/buildroot}
 out=${DEB_OUT_DIR:-$base/out/packages}
-suite=${UBUNTU_SUITE:-noble}
+suite=${UBUNTU_SUITE:-resolute}
 mirror=${UBUNTU_MIRROR:-http://ports.ubuntu.com/ubuntu-ports}
 
 libcamera_commit=62d4bfc450798cbd57722fa349a245b93b11d1cd
-libcamera_version=0.7.2+53.g62d4bfc-gts9u9
-pipewire_commit=a2287be601710eea0d073261223ec34b92384c8a
-pipewire_version=1.0.5-gts9u10
+libcamera_version=0.7.2+53.g62d4bfc-gts9wifi1
+pipewire_commit=95da54a482b68475958bbc3fa572a9c20df0df74
+pipewire_version=1.6.2-1ubuntu1.3+gts9wifi1
 skip_build=${SKIP_CAMERA_BUILD:-0}
 skip_libcamera_build=${SKIP_LIBCAMERA_BUILD:-$skip_build}
 skip_pipewire_build=${SKIP_PIPEWIRE_BUILD:-$skip_build}
@@ -99,14 +100,14 @@ EOF
 	case "$name" in
 	libcamera-gts9u)
 		cat >> "$pkgdir/DEBIAN/control" <<'EOF'
-Provides: gstreamer1.0-libcamera, libcamera-tools
-Conflicts: gstreamer1.0-libcamera, libcamera-tools
-Replaces: gstreamer1.0-libcamera, libcamera-tools
+Provides: gstreamer1.0-libcamera, libcamera-tools, libcamera0.7 (= 0.7.2), libcamera-ipa (= 0.7.2)
+Conflicts: gstreamer1.0-libcamera, libcamera-tools, libcamera0.7, libcamera-ipa
+Replaces: gstreamer1.0-libcamera, libcamera-tools, libcamera0.7, libcamera-ipa
 EOF
 		;;
 	libspa-0.2-libcamera-gts9u)
 		cat >> "$pkgdir/DEBIAN/control" <<'EOF'
-Provides: libspa-0.2-libcamera (= 1.0.5-1ubuntu3.3), pipewire-libcamera (= 1.0.5-1ubuntu3.3)
+Provides: libspa-0.2-libcamera (= 1.6.2-1ubuntu1.3), pipewire-libcamera (= 1.6.2-1ubuntu1.3)
 Conflicts: libspa-0.2-libcamera, pipewire-libcamera
 Replaces: libspa-0.2-libcamera, pipewire-libcamera
 EOF
@@ -219,13 +220,7 @@ git clone --quiet https://gitlab.freedesktop.org/pipewire/pipewire.git pipewire-
 cd pipewire-camera
 git checkout --quiet $pipewire_commit
 git apply \
-	/build/camera-inputs/pipewire/0001-libcamera-0.7-string-view-model.patch \
-	/build/camera-inputs/pipewire/0002-libcamera-0.7-skip-array-controls.patch \
-	/build/camera-inputs/pipewire/0003-libcamera-correct-packed-rgb-mapping.patch \
-	/build/camera-inputs/pipewire/0004-libcamera-reuse-request-buffers.patch \
-	/build/camera-inputs/pipewire/0005-libcamera-do-not-close-borrowed-buffer-fds.patch \
-	/build/camera-inputs/pipewire/0006-libcamera-process-completions-on-data-loop.patch \
-	/build/camera-inputs/pipewire/0007-libcamera-suppress-redundant-video-transform.patch
+	/build/camera-inputs/pipewire/0001-libcamera-suppress-redundant-video-transform.patch
 meson setup build \
 	--prefix=/usr \
 	--libdir=lib/aarch64-linux-gnu \
@@ -247,11 +242,11 @@ fi
 
 package_tree /build/stage-pipewire-camera libspa-0.2-libcamera-gts9u \
 	"$pipewire_version" \
-	"libc6, libstdc++6, pipewire (>= 1.0.5), pipewire (<< 1.1), wireplumber, libcamera-gts9u (= $libcamera_version)" \
-	'PipeWire 1.0 libcamera SPA adapted for libcamera 0.7'
+	"libc6, libstdc++6, pipewire (>= 1.6.2), pipewire (<< 1.7), wireplumber (>= 0.5.0), libcamera-gts9u (= $libcamera_version)" \
+	'PipeWire 1.6 libcamera SPA adapted for gts9wifi libcamera 0.7'
 
 test "$(dpkg-deb -f "$out/libspa-0.2-libcamera-gts9u_${pipewire_version}_arm64.deb" Depends)" = \
-	"libc6, libstdc++6, pipewire (>= 1.0.5), pipewire (<< 1.1), wireplumber, libcamera-gts9u (= $libcamera_version)"
+	"libc6, libstdc++6, pipewire (>= 1.6.2), pipewire (<< 1.7), wireplumber (>= 0.5.0), libcamera-gts9u (= $libcamera_version)"
 
 step 'results'
 ls -l \

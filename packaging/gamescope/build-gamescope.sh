@@ -1,15 +1,14 @@
 #!/bin/bash
-# Build gamescope (Valve's game compositor) for Ubuntu 24.04 arm64, which has
-# no gamescope package for this architecture.
+# Build gamescope 3.17 (Valve's game compositor) for Ubuntu 26.04 arm64.
 #
 #   build-gamescope.sh [WORKDIR]      (default: ./gamescope-build)
 #
 # Result: WORKDIR/out/gts9wifi-gamescope-<version>.tar.zst, to be unpacked at
 # / on the tablet: /usr/lib/gts9wifi-gamescope/bin/gamescope, the few files
-# it installs next to itself, and in lib/ the four libraries it needs newer
-# than Ubuntu 24.04 has (wayland, libdrm, pixman, xkbcommon; found through the binary's
-# RUNPATH, the system's copies are not touched). Its other libraries come
-# from Ubuntu packages (listed at the end of the build and in README.md).
+# it installs next to itself, and in lib/ its bundled wlroots support libraries
+# (wayland, libdrm, pixman, xkbcommon; found through the binary's RUNPATH so
+# the system's copies are not touched). Its other libraries come from Ubuntu
+# packages (listed at the end of the build and in README.md).
 #
 # The build installs into the real /usr/lib/gts9wifi-gamescope of the machine
 # it runs on (a container or a CI runner), then packs that directory.
@@ -19,8 +18,8 @@
 # frame-rate cap for every game, set outside the game: on this tablet,
 # rendering at 1920x1200 instead of the panel's 2560x1600.
 #
-# Runs on Ubuntu 24.04 arm64: the GitHub runner ubuntu-24.04-arm, or a
-# container (docker run --rm -v "$PWD":/src -w /src ubuntu:24.04 bash
+# Runs on Ubuntu 26.04 arm64: the GitHub runner ubuntu-26.04-arm, or a
+# container (docker run --rm -v "$PWD":/src -w /src ubuntu:26.04 bash
 # packaging/gamescope/build-gamescope.sh /src/build). Needs root or sudo for
 # the build packages.
 
@@ -28,9 +27,8 @@ set -euo pipefail
 
 GAMESCOPE_VERSION=3.17.0
 VULKAN_HEADERS_VERSION=v1.4.335
-# gamescope's bundled wlroots wants these newer than noble's
-# (wayland 1.22, wayland-protocols 1.34, libdrm 2.4.125, pixman 0.42,
-# xkbcommon 1.6):
+# Pin the wlroots support libraries in $PREFIX/lib so gamescope 3.17 builds
+# deterministically regardless of Ubuntu archive versions:
 WAYLAND_VERSION=1.24.0
 WAYLAND_PROTOCOLS_VERSION=1.47
 LIBDRM_VERSION=libdrm-2.4.131
@@ -65,9 +63,9 @@ python3 -m venv venv
 venv/bin/pip install -q 'meson>=1.5'
 export PATH="$WORK/venv/bin:$PATH"
 
-# gamescope 3.17 needs Vulkan headers >= 1.4.335 (VK_EXT_present_timing);
-# noble has 1.3.275. Headers only, for the build: /usr/local/include comes
-# before /usr/include, nothing of them is installed on the tablet.
+# gamescope 3.17 needs Vulkan headers >= 1.4.335 (VK_EXT_present_timing).
+# Headers only, for the build: /usr/local/include comes before /usr/include,
+# nothing of them is installed on the tablet.
 if [ ! -d Vulkan-Headers ]; then
 	git clone --depth 1 --branch "$VULKAN_HEADERS_VERSION" https://github.com/KhronosGroup/Vulkan-Headers.git
 fi

@@ -248,7 +248,7 @@ copy_fingerprint() {
 rm -rf $W
 mkdir -p $W/pay $W/android
 ui "=============================================="
-ui " Ubuntu 24.04 - Galaxy Tab S9 (SM-X710 / SM-X716)"
+ui " Ubuntu 26.04 - Galaxy Tab S9 (SM-X710 / SM-X716)"
 if [ $MODE = android ]; then ui " microSD installer (Magisk)"; else ui " microSD installer"; fi
 ui "=============================================="
 

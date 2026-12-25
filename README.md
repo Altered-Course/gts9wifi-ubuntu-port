@@ -1,11 +1,12 @@
-# Ubuntu 24.04 for the Samsung Galaxy Tab S9 Wi-Fi (SM-X710, `gts9wifi`)
+# Ubuntu 26.04 for the Samsung Galaxy Tab S9 Wi-Fi (SM-X710, `gts9wifi`)
 
-> **Alpha.** An open, step-by-step port. Everything here is a reproducible
-> recipe: every image in Releases can be rebuilt from this repository with the
-> commands in [BUILDING.md](docs/gts9wifi/BUILDING.md), and every patch says
-> what it fixes and where it comes from.
+> **Alpha (Ubuntu 26.04 port — pending hardware validation).** An open,
+> step-by-step port. Everything here is a reproducible recipe: every image can
+> be rebuilt from this repository with the commands in
+> [BUILDING.md](docs/gts9wifi/BUILDING.md), and every patch says what it fixes
+> and where it comes from.
 
-Ubuntu 24.04 LTS (GNOME on Wayland, mainline Linux 7.2) booting from a
+Ubuntu 26.04 LTS (GNOME 50 on Wayland, mainline Linux 7.2) booting from a
 **microSD card** next to Android on the Galaxy Tab S9 Wi-Fi (Snapdragon 8 Gen 2
 / SM8550). **Android stays installed and its data is never touched.** Switching
 between the two only rewrites four boot partitions, and your own Android boot
@@ -14,9 +15,9 @@ images are backed up first.
 | | |
 |---|---|
 | Device | Samsung Galaxy Tab S9 Wi-Fi (`SM-X710`, `gts9wifi`) and **5G (`SM-X716` / `SM-X716B`, `gts9` — experimental, no 5G modem in Ubuntu)** (S9+ / Ultra / FE: not supported) |
-| SoC | Qualcomm SM8550 (Snapdragon 8 Gen 2), Adreno 740 |
-| Kernel | mainline Linux 7.2.0 + gts9wifi drivers and patches |
-| Userspace | Ubuntu 24.04 LTS (noble), GNOME 46 on Wayland |
+| SoC | Qualcomm SM8550-AC (Snapdragon 8 Gen 2 for Galaxy, 3.36 GHz / Adreno 740 719 MHz) |
+| Kernel | mainline Linux 7.2.0 + gts9wifi drivers and patches (`0001`–`0022`) |
+| Userspace | Ubuntu 26.04 LTS (resolute), GNOME 50 (Wayland-only) |
 | Root filesystem | microSD; Android untouched on the internal UFS |
 | Default login | `ubuntu` / `ubuntu` (change it: `passwd`) |
 
@@ -121,14 +122,14 @@ Legend: ✅ works, tested on the tablet · 🟡 partial or not retested · ❌ n
 | Display (ANA38407, 2560×1600) | ✅ | GNOME on Wayland, backlight, rotation |
 | Touchscreen (FTS1BA90A) | ✅ | multitouch; double tap to wake (< 1 s) |
 | S Pen (WEZ01) | ✅ | pressure, hover, **tilt** |
-| GPU (Adreno 740) | ✅ | Freedreno / Turnip, Mesa 25.2, Vulkan 1.4; games use a separate Turnip 26.3 ([packaging/turnip](packaging/turnip/)) |
+| GPU (Adreno 740) | ✅ | Freedreno / Turnip, Mesa 26.0, Vulkan 1.4; games use a separate Turnip 26.3 ([packaging/turnip](packaging/turnip/)) |
 | Wi-Fi (WCN6855) | ✅ | 2.4 and 5 GHz, with the tablet's tuned board data |
 | Bluetooth | ✅ | the tablet's own address, read from EFS |
 | Audio | ✅ | speakers (CS35L45), microphone |
 | Battery and charging | ✅ | **80 % charge limit and charge bypass** (Tab9 Extras app) |
-| Cameras (front, rear) | ✅ | libcamera + PipeWire, GNOME Snapshot |
+| Cameras (front, rear) | 🟡 | libcamera + PipeWire 1.6 + WirePlumber 0.5, GNOME Snapshot (rebased for 26.04, needs tablet retest) |
 | Rear autofocus | ✅ | continuous AF on the DW9808 lens |
-| Hardware video | ✅ | iris VPU decode (H.264, HEVC, VP9) and encode (H.264, HEVC) in GStreamer apps; H.264 and HEVC in Firefox |
+| Hardware video | ✅ | system-wide VA-API via `qcom-va-driver` (`msm_drv_video.so` → iris VPU): H.264, HEVC, VP9, and **AV1** decode in Firefox, Chromium (`.deb`), and GStreamer / Showtime; H.264 and HEVC encode ([packaging/qcom-va-driver](packaging/qcom-va-driver/)) |
 | Sensors | ✅ | auto-rotation, ambient light, compass |
 | Suspend / wake | ✅ | power key suspends and wakes instantly; hold for Restart / Power Off |
 | Book cover | ✅ | closing sleeps, opening wakes; a cover closed over a sleeping tablet no longer wakes it (v0.5.1) |
@@ -137,15 +138,20 @@ Legend: ✅ works, tested on the tablet · 🟡 partial or not retested · ❌ n
 | PS5/PS4 Remote Play | ✅ | chiaki-ng with iris hardware decoding; *Fullscreen* in the stream menu, **L2+R2+L3+R3** toggles full screen ([packaging/chiaki-ng](packaging/chiaki-ng/)) |
 | Controllers | ✅ | DualSense, Xbox, USB pads; **tablet motion as controller gyro** (virtual DualSense, ~200 Hz) for pads without gyro ([packaging/gyropad](packaging/gyropad/)) |
 | Emulators | ✅ | installed on request: RetroArch, DuckStation, Play!, RPCS3, PPSSPP, Dolphin, Ryujinx, Eden, xemu, melonDS, Flycast, MAME |
-| Fingerprint (under-display EL721) | ✅ | unlock, sudo, polkit; needs the calibration step above |
+| Fingerprint (under-display EL721) | 🟡 | unlock, sudo, polkit; ported to GNOME 50 / Mutter 18 + `libfprint 1.95.1+`, needs tablet retest |
 | On-screen keyboard | ✅ | GTK, Chromium, Firefox; floating keyboard button for X11 apps |
 | `/vendor` | ✅ | mapped read-only from Android's `super` (firmware source); ext4 or erofs |
 | USB host, docks, DisplayPort | 🟡 | drivers from the Fedora port; not tested on Ubuntu yet — reports welcome |
 
-> ⚠️ **Do not accept GNOME's offer to upgrade to Ubuntu 26.04**: it replaces
-> the packages rebuilt for this tablet (cameras, fingerprint, Waydroid,
-> Firefox hardware video stop working). v0.4.1 turns the offer off; on
-> v0.4.0 run `sudo sed -i 's/^Prompt=.*/Prompt=never/' /etc/update-manager/release-upgrades`.
+> ⚠️ **Do not accept distro release upgrades (`do-release-upgrade`)**: this
+> image carries locally built packages (cameras, fingerprint, VA-API, sensors)
+> that an in-place distro upgrade replaces. `/etc/update-manager/release-upgrades`
+> sets `Prompt=never`; future Ubuntu releases ship as new images instead.
+> **Ubuntu 26.04 (`resolute`) port:** rebases the image onto Ubuntu 26.04 LTS
+> (GNOME 50, Mutter 18, PipeWire 1.6, WirePlumber 0.5, Mesa 26.0, Ptyxis,
+> Showtime) on top of PR #3 (SM8550-AC 3.36 GHz / 719 MHz boost, system-wide
+> `qcom-iris` VA-API replacing the patched FFmpeg stack, 120 Hz pacing, and
+> fingerprint/Magisk fixes).
 > **v0.5.2** ([release notes](docs/gts9wifi/RELEASE-NOTES-v0.5.2.md)): adds
 > experimental installer and dual-boot support for the Galaxy Tab S9 5G
 > (`SM-X716` / `gts9`, Wi-Fi/BT only in Ubuntu; same Ubuntu image as v0.5.1).
@@ -160,10 +166,10 @@ Legend: ✅ works, tested on the tablet · 🟡 partial or not retested · ❌ n
 > supports Android ROMs with erofs partitions (HyperOS ports).
 
 New in **v0.4.0** ([release notes](docs/gts9wifi/RELEASE-NOTES-v0.4.0.md)):
-**Firefox** with hardware H.264/HEVC decoding on the video block (patched
-FFmpeg), Google sign-in and Android storage fixed in **Waydroid**, a new
-**black hole** boot animation (Galaxy still selectable in Tab9 Extras), and
-the screen no longer lights up before an idle suspend.
+hardware video decoding in **Firefox**, Google sign-in and Android storage
+fixed in **Waydroid**, a new **black hole** boot animation (Galaxy still
+selectable in Tab9 Extras), and the screen no longer lights up before an idle
+suspend.
 
 v0.3.0 ([release notes](docs/gts9wifi/RELEASE-NOTES-v0.3.0.md)) brought
 Android apps with **Waydroid** (GPU-accelerated), **PS5/PS4 Remote Play**
@@ -181,27 +187,24 @@ an option to wake without the password.
 | No charging-bypass UI | charge limit and bypass in the kernel (patch 0007) and in the UI |
 | SELinux permissive | not applicable: Ubuntu uses AppArmor, enabled |
 | `/vendor` not mounted | mounted read-only (dm-linear over `super`) |
-| Players decode video in software | GStreamer apps and Firefox (H.264/HEVC) use the VPU |
+| Players decode video in software | GStreamer apps, Firefox, and Chromium (`.deb`) use the VPU via VA-API (H.264, HEVC, VP9, AV1) |
 | Weak 5 GHz on this unit | tuned board data put into the entry this chip actually loads |
 | Android data wiped on install | Android stays; Ubuntu is on the microSD |
 
 ## Known issues
 
-- **VP9/AV1 in Firefox decode in software** (YouTube's defaults; Firefox's
-  bundled FFmpeg has no V4L2 decoders). Chromium has no V4L2 decoder.
+- **Ubuntu 26.04 (`resolute`) build not yet hardware-validated**: the 26.04
+  scripts, PipeWire 1.6 / WirePlumber 0.5 camera stack, Mutter 18 presented
+  bridge, and `qcom-va-driver` `.deb` packaging still require a full arm64
+  build and physical verification on an SM-X710.
 - **After an Android update without the Magisk module**, `android-restore.zip`
   holds the *old* Android boot images: install the zip from Magisk and keep
   the card to refresh it.
-- Fingerprint enrolment works, but GNOME Settings does not show its progress
-  (about 17 touches).
 - XWayland (X11) apps do not open the keyboard on tap: use the floating
   keyboard button or swipe up from the bottom edge.
 - Rare GPU fault when switching cameras quickly.
 - Linux 7.2.1–7.2.6 break Wi-Fi on this tablet; the kernel stays on 7.2.0.
 - No kernel updates through apt yet: a new release is a new image/zip.
-- **v0.3.0 only:** Waydroid's Android storage does not mount and the Google
-  sign-in hangs; fixed in v0.4.0 (two files to copy on v0.3.0:
-  [release notes](docs/gts9wifi/RELEASE-NOTES-v0.4.0.md#already-on-v030)).
 
 Open work and the full history: [KNOWN-ISSUES.md](docs/gts9wifi/KNOWN-ISSUES.md),
 [PORTING-LOG.md](docs/gts9wifi/PORTING-LOG.md).

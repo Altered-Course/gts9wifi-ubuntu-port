@@ -10,13 +10,13 @@ base=${UBUNTU_WORKDIR:-$(dirname "$(dirname "$here")")/build/gts9wifi-ultra}
 buildroot=${BUILDROOT_DIR:-$base/buildroot}
 out=${DEB_OUT_DIR:-$base/out/packages}
 input=$here/libfprint
-suite=${UBUNTU_SUITE:-noble}
+suite=${UBUNTU_SUITE:-resolute}
 mirror=${UBUNTU_MIRROR:-http://ports.ubuntu.com/ubuntu-ports}
 
 libfprint_commit=bebe8565cd7e2c89c0b0c5e6ee7353b80d6a51e1
 quic_teec_commit=736419e25a2036aac3292a10a93e394a90750ca3
 qcbor_commit=4ace4620d549f22c1163c5b00d3ae0c0dae1d207
-package_version=${LIBFPRINT_EL721_VERSION:-1:1.94.7+tod1-0ubuntu5~24.04.9+gts9wifi3}
+package_version=${LIBFPRINT_EL721_VERSION:-1:1.95.1+tod1-0ubuntu2+gts9wifi1}
 
 command -v mmdebstrap >/dev/null || {
 	echo 'mmdebstrap is missing; run scripts/install-build-deps.sh' >&2
@@ -241,7 +241,7 @@ Section: libs
 Priority: optional
 Architecture: arm64
 Maintainer: Ubuntu gts9wifi port contributors <noreply@example.invalid>
-Depends: libc6 (>= 2.38), libglib2.0-0t64 (>= 2.68), libgudev-1.0-0 (>= 146), libgusb2 (>= 0.3.3), libnss3 (>= 2:3.13.4-2~), libpixman-1-0 (>= 0.30)
+Depends: libc6 (>= 2.38), libglib2.0-0t64 (>= 2.68), libgudev-1.0-0 (>= 146), libgusb2a (>= 0.3.3), libnss3 (>= 2:3.13.4-2~), libpixman-1-0 (>= 0.30)
 Description: libfprint with secure EgisTec EL721 support for the SM-X910
  Full upstream libfprint runtime plus the Galaxy Tab S9 Ultra platform driver.
  Fingerprint images and templates stay inside Samsung's signed TrustZone app.

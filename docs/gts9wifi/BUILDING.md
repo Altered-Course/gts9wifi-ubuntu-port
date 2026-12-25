@@ -63,13 +63,20 @@ Ubuntu → Android switch.
 ## Build
 
 ```sh
-# 1. kernel: v7.2 + Fedora gts9wifi recipe + Ubuntu fragment   (hours on a Pi)
+# 1. kernel: v7.2 + Fedora gts9wifi recipe + Ubuntu fragment + patches 0001-0022
 bash scripts/build-gts9wifi-kernel.sh
 
-# 2. sensor packages: libssc, hexagonrpcd (+ sscregistrygen), patched iio-sensor-proxy
+# 2. local Ubuntu 26.04 (resolute) arm64 packages:
+#    sensors (libssc, hexagonrpcd, iio-sensor-proxy),
+#    cameras (libcamera-gts9u, libspa-0.2-libcamera-gts9u for PipeWire 1.6),
+#    fingerprint (EL721 libfprint, shims, Mutter 18 presented bridge),
+#    VA-API (qcom-va-driver for Qualcomm Iris H.264/HEVC/VP9/AV1 decode)
 sudo UBUNTU_WORKDIR=$PWD/../build/gts9wifi-ultra bash scripts/build-sensor-packages.sh
+sudo UBUNTU_WORKDIR=$PWD/../build/gts9wifi-ultra bash scripts/build-camera-packages.sh
+sudo UBUNTU_WORKDIR=$PWD/../build/gts9wifi-ultra bash fingerprint/build-fingerprint-userspace.sh
+sudo UBUNTU_WORKDIR=$PWD/../build/gts9wifi-ultra bash packaging/qcom-va-driver/build-qcom-va-driver.sh
 
-# 3. Ubuntu 24.04 GNOME rootfs, modules, firmware, sensors, device services, initramfs
+# 3. Ubuntu 26.04 GNOME 50 rootfs, modules, firmware, local packages, device services, initramfs
 #    (SKIP_BOOTSTRAP=1 reuses a finished package installation)
 sudo GTS9WIFI_PW='<test password>' bash scripts/build-gts9wifi-rootfs.sh
 
@@ -82,7 +89,7 @@ sudo bash scripts/build-gts9wifi-sd-image.sh
 
 # 6. installer zip (recovery zip + Magisk module): loader, then the zip
 bash scripts/build-gts9wifi-recovery-loader.sh
-bash scripts/build-gts9wifi-installer-zip.sh v0.2.0-<version>
+bash scripts/build-gts9wifi-installer-zip.sh v0.6.0-<version>
 ```
 
 Outputs:
@@ -91,7 +98,8 @@ Outputs:
 |---|---|
 | kernel | `build/gts9wifi-kernel/out/{Image.gz,sm8550-samsung-gts9wifi.dtb,config,kernel.release,modules-root/}` |
 | rootfs | `build/gts9wifi-rootfs/` |
-| sensor packages | `build/gts9wifi-ultra/out/packages/{libssc,hexagonrpcd,iio-sensor-proxy}_*.deb` |
+| local packages | `build/gts9wifi-ultra/out/packages/{libssc,hexagonrpcd,iio-sensor-proxy,libcamera-gts9u,libspa-0.2-libcamera-gts9u,libfprint-2-2,qcom-va-driver}_*.deb` |
+| fingerprint userspace | `build/gts9wifi-ultra/out/fingerprint/{gts9wifi-fingerprint-secure-owner,gts9wifi-binder-ctxmgr,liblog_capture.so,libvmmem_shim.so,libwakelock_shim.so,libgts9wifi-presented.so,Gts9wifiPresented-1.0.typelib}` |
 | bundle | `build/gts9wifi-bundle/{boot,init_boot,vendor_boot,dtbo}.img`, `SHA256SUMS` |
 | SD image | `build/gts9wifi-sd.img`, `.zst`, `.SHA256SUMS` |
 | installer | `build/gts9wifi-installer/ubuntu-gts9wifi-<version>-installer.zip`, `.sha256` (test it without a tablet: [installer/README.md](../../installer/README.md)) |
@@ -132,16 +140,18 @@ port's `kernel/prepare.sh` (its 19 patches, the out-of-tree X710 drivers —
 ANA38407 panel, FTS1BA90A touch, WEZ01 S Pen, SM5714/SM5440 charging, PS5169,
 HI1337/DW9808 camera, EL721, K250A, SPU — and the board DTS), merges
 `kernel/config/config-gts9wifi-ubuntu.fragment` (AppArmor, squashfs/snap,
-overlayfs, netfilter), builds, and refuses to finish if any X710 driver is
-missing from the result.
+overlayfs, netfilter), applies `kernel/patches-gts9wifi/0001`–`0022`, builds,
+and refuses to finish if any X710 driver is missing from the result.
 
-**Rootfs.** `mmdebstrap` of noble with the S9 Ultra port's GNOME package set
-(English, US keyboard and UTC by default; `GTS9WIFI_LOCALE`,
-`GTS9WIFI_KEYMAP` and `GTS9WIFI_TZ` change them), then: kernel modules, device firmware, an initramfs-tools hook
-that puts the GPU firmware into the initramfs, the Fedora port's X710 services
-(USB network, panel cold-boot recovery, rootfs growth, Wi-Fi recovery, DSP and
-firmware mounts, ALSA UCM), the Ubuntu → Android switch, and a test user.
-`persist` is mounted read-only in alpha builds.
+**Rootfs.** `mmdebstrap` of `resolute` (Ubuntu 26.04 LTS, GNOME 50 on Wayland,
+`initramfs-tools` kept explicitly for Samsung ABL's legacy-LZ4 ramdisk) with
+English, US keyboard and UTC by default (`GTS9WIFI_LOCALE`, `GTS9WIFI_KEYMAP`
+and `GTS9WIFI_TZ` change them), then: local packages (sensors, cameras,
+EL721 fingerprint, `qcom-va-driver` VA-API), kernel modules, device firmware,
+an initramfs-tools hook that puts the GPU firmware into the initramfs, the
+Fedora port's X710 services plus this port's device overlay (including
+WirePlumber 0.5 camera rules and GNOME 50 extensions), Mozilla Firefox `.deb`,
+Waydroid (`resolute`), GalaxyDeck, the Ubuntu → Android switch, and a test user.
 
 **Bundle.** The layout the Fedora port validated: kernel with appended DTB in
 `boot`, empty `init_boot`, full LZ4-legacy initramfs + DTB + cmdline in

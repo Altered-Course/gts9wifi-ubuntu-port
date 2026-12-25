@@ -1,0 +1,5 @@
+# scripts/build-sensor-packages.sh: iio-sensor-proxy built with Qualcomm SSC.
+# Prevent Ubuntu archive updates from replacing the SSC-enabled local package.
+Package: iio-sensor-proxy
+Pin: release o=Ubuntu
+Pin-Priority: -1

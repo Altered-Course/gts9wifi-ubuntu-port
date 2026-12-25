@@ -1,8 +1,8 @@
 # gts9wifi: never offer an Ubuntu release upgrade.
-# This image carries locally rebuilt packages built for 24.04 (libcamera,
-# PipeWire camera plugin, libfprint, FFmpeg, mutter, sensors).  Upgrading to
-# 26.04 replaced them with Ubuntu's own and broke the cameras, the
-# fingerprint reader, Waydroid and Firefox's hardware video (2026-10-31).
+# This image carries locally rebuilt packages built for 26.04 (libcamera,
+# PipeWire 1.6 camera plugin, libfprint, Mutter 18 presented bridge,
+# qcom-va-driver, sensors).  A distro release upgrade replaces them with
+# Ubuntu's own and breaks cameras, fingerprint, Waydroid, and VA-API video.
 # A newer Ubuntu comes as a new release of this image instead.
 # Default behavior for the release upgrader.
 

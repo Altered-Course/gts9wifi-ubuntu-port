@@ -5,7 +5,7 @@
 #   bash packaging/chiaki-ng/build-chiaki-ng-flatpak.sh [WORK_DIR]
 #
 # Needs an aarch64 Linux host with flatpak and flatpak-builder (GitHub
-# Actions: .github/workflows/chiaki-ng.yml, ubuntu-24.04-arm).  Output:
+# Actions: .github/workflows/chiaki-ng.yml, ubuntu-26.04-arm).  Output:
 # WORK_DIR/out/chiaki-ng-gts9wifi.flatpak and SHA256SUMS.
 #
 # Recipe, all pinned:

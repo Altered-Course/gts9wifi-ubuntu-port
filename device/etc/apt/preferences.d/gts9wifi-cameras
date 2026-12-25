@@ -1,0 +1,5 @@
+# scripts/build-camera-packages.sh: patched libcamera 0.7 and PipeWire 1.6 SPA.
+# Prevent Ubuntu archive updates from replacing the tablet camera packages.
+Package: libcamera0.7 libcamera-ipa gstreamer1.0-libcamera libspa-0.2-libcamera pipewire-libcamera
+Pin: release o=Ubuntu
+Pin-Priority: -1

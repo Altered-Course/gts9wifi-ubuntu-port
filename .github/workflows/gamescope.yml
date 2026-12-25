@@ -1,4 +1,4 @@
-# Builds gamescope for Ubuntu 24.04 arm64 with
+# Builds gamescope for Ubuntu 26.04 arm64 with
 # packaging/gamescope/build-gamescope.sh.  Run by hand: Actions -> gamescope
 # -> Run workflow.  The tarball comes out as a workflow artifact.
 name: gamescope
@@ -8,7 +8,7 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4

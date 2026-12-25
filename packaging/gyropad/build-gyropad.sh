@@ -1,11 +1,11 @@
 #!/bin/bash
 # Build gts9wifi-imu (the tablet's gyroscope and accelerometer at ~200 Hz)
-# with its own copy of libssc, for Ubuntu 24.04 arm64.
+# with its own copy of libssc, for Ubuntu 26.04 arm64.
 #
 #   build-gyropad.sh [WORKDIR]      (default: ./gyropad-build)
 #
-# Runs on Ubuntu 24.04 arm64 (a container: docker run --rm --network host
-# -v "$PWD":/src:ro -v OUT:/work ubuntu:24.04 bash /src/build-gyropad.sh /work).
+# Runs on Ubuntu 26.04 arm64 (a container: docker run --rm --network host
+# -v "$PWD":/src:ro -v OUT:/work ubuntu:26.04 bash /src/build-gyropad.sh /work).
 # Result: WORKDIR/out/gts9wifi-gyropad-<version>.tar.zst, unpacked at / on
 # the tablet: /usr/lib/gts9wifi-gyropad/{bin/gts9wifi-imu,lib/libssc.so.2}.
 # The system's libssc (iio-sensor-proxy, 26 Hz) is not touched.
@@ -31,7 +31,7 @@ $SUDO apt-get install -y -qq --no-install-recommends \
 	libglib2.0-dev libqmi-glib-dev libmbim-glib-dev libprotobuf-c-dev protobuf-c-compiler protobuf-compiler \
 	python3-dev patchelf zstd
 
-# libssc 0.4.4 needs meson >= 1.4 (noble: 1.3.2).
+# libssc 0.4.4 needs meson >= 1.4.
 python3 -m venv venv && venv/bin/pip install -q 'meson>=1.4'
 export PATH="$WORK/venv/bin:$PATH"
 

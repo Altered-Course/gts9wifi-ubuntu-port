@@ -9,7 +9,7 @@
 #   fingerprint/gts9wifi-binder-ctxmgr
 #   fingerprint/liblog_capture.so, libvmmem_shim.so, libwakelock_shim.so   (bionic LD_PRELOAD shims)
 #   fingerprint/libgts9wifi-presented.so, Gts9wifiPresented-1.0.typelib
-# Uses the noble arm64 build chroot of build-libfprint-el721.sh; nothing
+# Uses the resolute arm64 build chroot of build-libfprint-el721.sh; nothing
 # proprietary is involved (Samsung's binaries come from the tablet itself, see
 # device/usr/libexec/gts9wifi-fingerprint-runtime).
 set -euo pipefail
@@ -33,15 +33,22 @@ strip gts9wifi-binder-ctxmgr'
 install -m0755 "$buildroot/build/ctxmgr/gts9wifi-binder-ctxmgr" "$out/"
 echo "== presented bridge (Clutter frame-presented signal for the overlay)"
 # GJS cannot marshal ClutterStage::presented; this GObject wrapper, built
-# against Ubuntu's Mutter 14, re-emits it so the overlay can tell libfprint
-# that the target has really been drawn before the panel goes to HBM.
-if ! chroot "$buildroot" dpkg-query -W -f='${Status}\n' libmutter-14-dev gobject-introspection 2>/dev/null |
+# against Ubuntu 26.04's Mutter 18, re-emits it so the overlay can tell
+# libfprint that the target has really been drawn before the panel goes to HBM.
+if ! chroot "$buildroot" dpkg-query -W -f='${Status}\n' libmutter-18-dev gobject-introspection 2>/dev/null |
 	awk '$0 == "install ok installed" { n++ } END { exit (n == 2 ? 0 : 1) }'; then
-	mount --bind /dev "$buildroot/dev"; mount -t proc proc "$buildroot/proc"
+	cleanup_mounts() {
+		umount -l "$buildroot/proc" 2>/dev/null || true
+		umount -l "$buildroot/dev" 2>/dev/null || true
+	}
+	trap cleanup_mounts EXIT
+	mount --bind /dev "$buildroot/dev"
+	mount -t proc proc "$buildroot/proc"
 	chroot "$buildroot" apt-get update -qq
 	chroot "$buildroot" env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
-		--no-install-recommends libmutter-14-dev gobject-introspection >/dev/null
-	umount "$buildroot/proc"; umount "$buildroot/dev"
+		--no-install-recommends libmutter-18-dev gobject-introspection >/dev/null
+	cleanup_mounts
+	trap - EXIT
 fi
 mkdir -p "$buildroot/build/presented-bridge"
 install -m0644 "$here"/gnome-presented-bridge/* "$buildroot/build/presented-bridge/"

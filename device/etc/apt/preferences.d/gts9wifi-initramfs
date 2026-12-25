@@ -1,0 +1,7 @@
+# Samsung ABL requires a legacy-LZ4 initramfs built by initramfs-tools.
+# Ubuntu 26.04's ubuntu-desktop-minimal Recommends dracut, which Conflicts with
+# initramfs-tools. Pin dracut/dracut-core out (keep dracut-install, which
+# initramfs-tools-core depends on).
+Package: dracut dracut-core
+Pin: release *
+Pin-Priority: -1

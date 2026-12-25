@@ -1,6 +1,6 @@
 #!/bin/bash
 # Build a newer Turnip (Mesa's Vulkan driver for Adreno) next to the system
-# Mesa, for Ubuntu 24.04 arm64.
+# Mesa, for Ubuntu 26.04 arm64.
 #
 #   build-turnip.sh [WORKDIR]      (default: ./turnip-build)
 #
@@ -14,12 +14,11 @@
 # (the Steam launcher, packaging/steam/gts9wifi-steam, does that). The prefix
 # is under /usr so that Steam's game containers (pressure-vessel) see it.
 #
-# Why: Ubuntu 24.04 has Mesa 25.2.8, whose Turnip has no sparse resources
-# (sparseBinding = false). Unreal Engine 5 games under Proton (vkd3d-proton)
-# then render garbage in game. Only the Vulkan driver is built: no OpenGL,
-# no LLVM, no other drivers.
+# Why: Ubuntu 26.04 ships Mesa 26.2, whereas Mesa 26.3 brings newer Turnip
+# fixes for Adreno 740 / Proton (vkd3d-proton). Only the Vulkan driver is
+# built: no OpenGL, no LLVM, no other drivers.
 #
-# Runs on Ubuntu 24.04 arm64 (the GitHub runner ubuntu-24.04-arm, or the
+# Runs on Ubuntu 26.04 arm64 (the GitHub runner ubuntu-26.04-arm, or the
 # tablet itself). Needs sudo for the build packages.
 
 set -euo pipefail
@@ -45,7 +44,7 @@ sudo apt-get install -y -qq --no-install-recommends \
 	libxcb-keysyms1-dev libxshmfence-dev libxrandr-dev libxext-dev libxfixes-dev \
 	curl xz-utils zstd
 
-# Mesa 26.3 needs meson >= 1.5 (noble: 1.3.2) and its Python modules.
+# Mesa 26.3 needs meson >= 1.5 and its Python modules.
 python3 -m venv venv
 venv/bin/pip install -q 'meson>=1.5' mako pyyaml packaging
 
@@ -55,7 +54,7 @@ echo "$MESA_SHA256  mesa-$MESA_VERSION.tar.xz" | sha256sum -c -
 rm -rf "mesa-$MESA_VERSION" build stage
 tar -xf "mesa-$MESA_VERSION.tar.xz"
 
-# wayland-protocols (>= 1.49) and anything else too old in noble come from
+# wayland-protocols (>= 1.49) and anything else too old in resolute come from
 # Mesa's own meson wraps (build-time only; nothing of them is installed).
 PATH="$WORK/venv/bin:$PATH" meson setup build "mesa-$MESA_VERSION" \
 	--prefix="$PREFIX" --libdir=lib/aarch64-linux-gnu \

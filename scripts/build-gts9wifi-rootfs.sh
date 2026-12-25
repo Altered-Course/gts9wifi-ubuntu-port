@@ -1,11 +1,10 @@
 #!/bin/bash
-# Build the gts9wifi (SM-X710) Ubuntu 24.04 desktop rootfs — stage A.
+# Build the gts9wifi (SM-X710) Ubuntu 26.04 desktop rootfs.
 #
-# Stage A is what the first SD boot test needs: stock Ubuntu GNOME (the
-# package set of the S9 Ultra port), this tablet's kernel modules and firmware,
-# and the X710 device services of the Fedora gts9wifi port.  The Ultra port's
-# locally rebuilt packages (autofocus libcamera, sensors, mutter, ...) are
-# stage B and are added once this image has booted.
+# Installs stock Ubuntu 26.04 (resolute) GNOME 50 on Wayland, this tablet's
+# mainline Linux 7.2 kernel modules and firmware, the X710 device services,
+# and locally built packages (autofocus libcamera, PipeWire 1.6 camera SPA,
+# sensors, EL721 fingerprint, qcom-va-driver VA-API, GalaxyDeck).
 #
 # Deliberately conservative for a first boot:
 #   - persist is mounted read-only (Fedora mounts it read-write)
@@ -23,11 +22,12 @@ firmware_tar=${FIRMWARE_TARBALL:-$root/backups/firmware/firmware-gts9wifi-from-f
 # HexagonFS sensor tree generated on the tablet by gts9wifi-sensor-hexagonfs
 # from its own vendor and dsp partitions (not redistributable source).
 sensor_tree=${SENSOR_TREE_TARBALL:-$root/backups/firmware/sensor-hexagonfs-gts9wifi.tar.gz}
-# libssc, hexagonrpcd (+sscregistrygen) and patched iio-sensor-proxy, built by
-# scripts/build-sensor-packages.sh (S9 Ultra port, adapted).
+# Locally built arm64 packages: sensors (libssc, hexagonrpcd, iio-sensor-proxy),
+# cameras (libcamera-gts9u, libspa-0.2-libcamera-gts9u), fingerprint (libfprint-2-2),
+# and Qualcomm Iris VA-API (qcom-va-driver).
 sensor_debs=${SENSOR_DEB_DIR:-$root/build/gts9wifi-ultra/out/packages}
 # fingerprint/build-fingerprint-userspace.sh (EL721: libfprint, secure owner,
-# binder context manager, bionic shims).
+# binder context manager, bionic shims, Mutter 18 presented bridge).
 fp_out=${FINGERPRINT_OUT_DIR:-$root/build/gts9wifi-ultra/out/fingerprint}
 rootfs=${ROOTFS_DIR:-$root/build/gts9wifi-rootfs}
 # chiaki-ng (PS5/PS4 Remote Play) with the tablet's hardware video decoding,
@@ -36,11 +36,7 @@ rootfs=${ROOTFS_DIR:-$root/build/gts9wifi-rootfs}
 # leaves it out.
 chiaki=${GTS9WIFI_CHIAKI:-1}
 chiaki_bundle=${CHIAKI_BUNDLE:-$root/build/chiaki-ng/chiaki-ng-gts9wifi.flatpak}
-# Ubuntu's FFmpeg with the V4L2 M2M patches Firefox needs for hardware video
-# (packaging/ffmpeg/build-ffmpeg-debs.sh).
-ffmpeg_debs=${FFMPEG_DEB_DIR:-$root/build/gts9wifi-ffmpeg/out}
-ffmpeg_ver=${FFMPEG_DEB_VERSION:-6.1.1-3ubuntu5+gts9wifi2}
-suite=noble
+suite=${UBUNTU_SUITE:-resolute}
 mirror=${UBUNTU_MIRROR:-http://ports.ubuntu.com/ubuntu-ports}
 hostname=gts9wifi
 # Release images are English (US keyboard, UTC); a personal build can set
@@ -56,9 +52,8 @@ krel=$(cat "$kernel_out/kernel.release")
 for f in "$kernel_out/modules-root/lib/modules/$krel" "$firmware_tar" "$fedora/rootfs/overlay" "$sensor_tree" \
 	"$sensor_debs"/libssc_*.deb "$sensor_debs"/hexagonrpcd_*.deb "$sensor_debs"/iio-sensor-proxy_*.deb \
 	"$sensor_debs"/libcamera-gts9u_*.deb "$sensor_debs"/libspa-0.2-libcamera-gts9u_*.deb \
-	"$sensor_debs"/libfprint-2-2_*+gts9wifi*.deb "$fp_out"/SHA256SUMS \
-	"$ffmpeg_debs"/libavcodec60_"$ffmpeg_ver"_arm64.deb "$ffmpeg_debs"/libavutil58_"$ffmpeg_ver"_arm64.deb \
-	"$ffmpeg_debs"/libswresample4_"$ffmpeg_ver"_arm64.deb; do
+	"$sensor_debs"/libfprint-2-2_*+gts9wifi*.deb "$sensor_debs"/qcom-va-driver_*.deb \
+	"$fp_out"/SHA256SUMS; do
 	test -e "$f" || { echo "missing: $f" >&2; exit 1; }
 done
 [ "$chiaki" != 1 ] || [ -f "$chiaki_bundle" ] || { echo "missing: $chiaki_bundle (or GTS9WIFI_CHIAKI=0)" >&2; exit 1; }
@@ -86,20 +81,21 @@ nano,less,htop,rsync,unzip,acl,python3,
 usbutils,pciutils,ethtool,evtest,i2c-tools,v4l-utils,iw,
 strace,tree,
 ubuntu-desktop-minimal,gdm3,gnome-shell,gnome-session,gnome-control-center,
-gnome-terminal,nautilus,gnome-text-editor,gvfs-backends,gvfs-fuse,
+ptyxis,nautilus,gnome-text-editor,gvfs-backends,gvfs-fuse,
 ibus,ibus-gtk3,ibus-gtk4,gnome-shell-extension-prefs,
 gnome-snapshot,gstreamer1.0-gl,
 mutter,xdg-desktop-portal-gnome,xdg-user-dirs,
 yaru-theme-icon,yaru-theme-gtk,yaru-theme-sound,yaru-theme-gnome-shell,
 gnome-keyring,libpam-gnome-keyring,
 mesa-utils,mesa-vulkan-drivers,libgl1-mesa-dri,vulkan-tools,
+libva2,libva-drm2,libva-wayland2,vainfo,
 libdrm-tests,edid-decode,
 pipewire,pipewire-pulse,pipewire-audio,wireplumber,rtkit,
 pulseaudio-utils,
 libspa-0.2-bluetooth,bluez,alsa-ucm-conf,alsa-utils,
 solaar,
 iio-sensor-proxy,upower,power-profiles-daemon,
-gstreamer1.0-plugins-good,gstreamer1.0-plugins-bad,totem,
+gstreamer1.0-plugins-good,gstreamer1.0-plugins-bad,showtime,
 fonts-ubuntu,fonts-noto-color-emoji,
 language-pack-tr,language-pack-gnome-tr,language-pack-en,
 gnome-software,gnome-software-plugin-snap
@@ -206,10 +202,11 @@ apt_in_rootfs() {
 	rootfs_net_leave
 }
 
-echo "== local packages: sensors (libssc, hexagonrpcd, iio-sensor-proxy), cameras (libcamera + PipeWire SPA)"
+echo "== local packages: sensors (libssc, hexagonrpcd, iio-sensor-proxy), cameras (libcamera + PipeWire SPA), VA-API (qcom-va-driver)"
 mkdir -p "$rootfs/tmp/gts9wifi-debs"
 cp "$sensor_debs"/libssc_*.deb "$sensor_debs"/hexagonrpcd_*.deb "$sensor_debs"/iio-sensor-proxy_*.deb \
-	"$sensor_debs"/libcamera-gts9u_*.deb "$sensor_debs"/libspa-0.2-libcamera-gts9u_*.deb "$rootfs/tmp/gts9wifi-debs/"
+	"$sensor_debs"/libcamera-gts9u_*.deb "$sensor_debs"/libspa-0.2-libcamera-gts9u_*.deb \
+	"$sensor_debs"/qcom-va-driver_*.deb "$rootfs/tmp/gts9wifi-debs/"
 apt_in_rootfs $(local_debs)
 rm -rf "$rootfs/tmp/gts9wifi-debs"
 
@@ -228,7 +225,7 @@ install -m0755 "$fp_out/gts9wifi-fingerprint-secure-owner" "$fp_out/gts9wifi-bin
 install -d -m0755 "$rootfs/usr/lib/gts9wifi/fingerprint"
 install -m0644 "$fp_out/liblog_capture.so" "$fp_out/libvmmem_shim.so" \
 	"$fp_out/libwakelock_shim.so" "$rootfs/usr/lib/gts9wifi/fingerprint/"
-# The overlay's frame-presented bridge (matched to Mutter 14).
+# The overlay's frame-presented bridge (matched to Mutter 18 / GNOME 50).
 install -m0644 "$fp_out/libgts9wifi-presented.so" "$rootfs/usr/lib/aarch64-linux-gnu/"
 install -D -m0644 "$fp_out/Gts9wifiPresented-1.0.typelib" \
 	"$rootfs/usr/lib/aarch64-linux-gnu/girepository-1.0/Gts9wifiPresented-1.0.typelib"
@@ -317,6 +314,7 @@ cp -a "$ov/etc/systemd/system/." "$rootfs/etc/systemd/system/"
 # --remove-destination: the Fedora overlay masks some units (vendor.mount ->
 # /dev/null) that this port ships for real; a plain copy writes through the link.
 cp -a --remove-destination --no-preserve=ownership "$repo/device/." "$rootfs/"
+rm -f "$rootfs/usr/share/wireplumber/main.lua.d/51-gts9wifi-cameras.lua"
 # First boot: never write to the Android persist partition.
 sed -i 's/^Options=rw,/Options=ro,/' "$rootfs/usr/lib/systemd/system/mnt-vendor-persist.mount"
 # A read-only ext4 mount still replays a dirty journal, i.e. writes to the
@@ -442,24 +440,14 @@ if [ "${WAYDROID_MAGISK:-0}" = 1 ]; then
 	"$repo/scripts/add-waydroid-magisk.sh" "$rootfs"
 fi
 
-echo "== Firefox (Mozilla's .deb) with hardware video through the patched FFmpeg"
-# Ubuntu's firefox package only installs the snap, which brings its own
-# FFmpeg; Mozilla's .deb (packages.mozilla.org, key fingerprint
+echo "== Firefox (Mozilla's .deb) with system VA-API hardware video (qcom-va-driver)"
+# Ubuntu's firefox package only installs the snap, whose confinement blocks
+# qcom-va-driver (msm_drv_video.so -> qcom-iris /dev/video17). Mozilla's .deb
+# (packages.mozilla.org, key fingerprint
 # 35BAA0B33E9EB396F59CA838C0BA5CE6DC6315A3, pinned over Ubuntu's) decodes
-# H.264/HEVC with the system libavcodec.  That one is Ubuntu's 6.1.1 with
-# packaging/ffmpeg/patches (DRM PRIME frames from the V4L2 M2M decoders,
-# timestamps without a time base), pinned so an Ubuntu update of ffmpeg does
-# not silently replace it; rebuild against the new version then.
-# etc/firefox/policies turns hardware decoding on for every profile.
-mkdir -p "$rootfs/tmp/gts9wifi-debs"
-for p in libavcodec60 libavutil58 libswresample4; do
-	cp "$ffmpeg_debs/${p}_${ffmpeg_ver}_arm64.deb" "$rootfs/tmp/gts9wifi-debs/"
-done
-printf '%s\n' '# packaging/ffmpeg: V4L2 M2M patches for Firefox hardware video.' \
-	'Package: libavcodec60 libavutil58 libswresample4' "Pin: version 7:$ffmpeg_ver" 'Pin-Priority: 1001' \
-	> "$rootfs/etc/apt/preferences.d/gts9wifi-ffmpeg"
-apt_in_rootfs $(local_debs)
-rm -rf "$rootfs/tmp/gts9wifi-debs"
+# H.264, HEVC, VP9 and AV1 via VA-API using Ubuntu's stock FFmpeg and
+# qcom-va-driver; etc/firefox/policies turns VA-API on for every profile.
+rm -f "$rootfs/etc/apt/preferences.d/gts9wifi-ffmpeg"
 rootfs_net_enter
 install -d -m 755 "$rootfs/etc/apt/keyrings"
 curl -fsSL https://packages.mozilla.org/apt/repo-signing-key.gpg -o "$rootfs/etc/apt/keyrings/packages.mozilla.org.asc"

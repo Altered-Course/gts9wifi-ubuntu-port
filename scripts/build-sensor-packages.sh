@@ -8,8 +8,8 @@
 #
 #   libssc             client for the Sensor Core (SSC) QMI protocol
 #   hexagonrpcd        FastRPC daemon exposing the DSP sensor protection domain
-#   iio-sensor-proxy   3.9 built with -Dssc-support=enabled; Ubuntu ships 3.5,
-#                      which has no SSC support at all
+#   iio-sensor-proxy   3.9 built with -Dssc-support=enabled; Ubuntu 26.04 ships
+#                      3.8 without SSC support (libssc is not in the archive)
 #
 # The build happens in a throwaway arm64 chroot, never in the rootfs that
 # ships: an earlier version compiled in place and would have put the whole
@@ -21,15 +21,15 @@ base=${UBUNTU_WORKDIR:-/root/ubuntu-gts9u}
 buildroot=${BUILDROOT_DIR:-$base/buildroot}
 out=${DEB_OUT_DIR:-$base/out/packages}
 patches=$repo/packaging/sensors
-suite=${UBUNTU_SUITE:-noble}
+suite=${UBUNTU_SUITE:-resolute}
 mirror=${UBUNTU_MIRROR:-http://ports.ubuntu.com/ubuntu-ports}
 
 libssc_ver=${LIBSSC_VERSION:-0.4.4}
 hexagonrpc_ver=${HEXAGONRPC_VERSION:-0.4.0}
 isp_ver=${IIO_SENSOR_PROXY_VERSION:-3.9}
-# Keep patched package versions distinct from the pinned upstream source tags.
-libssc_pkgver=${LIBSSC_PACKAGE_VERSION:-${libssc_ver}-gts9u3}
-isp_pkgver=${IIO_SENSOR_PROXY_PACKAGE_VERSION:-${isp_ver}-gts9u3}
+# Keep patched package versions strictly newer than Ubuntu 26.04's archive packages.
+libssc_pkgver=${LIBSSC_PACKAGE_VERSION:-${libssc_ver}-gts9wifi1}
+isp_pkgver=${IIO_SENSOR_PROXY_PACKAGE_VERSION:-${isp_ver}-1ubuntu1+gts9wifi1}
 
 mkdir -p "$out"
 
@@ -58,7 +58,7 @@ step() { printf '\n########## %s\n' "$1"; }
 
 # ---------------------------------------------------------------------------
 step 'throwaway arm64 build chroot'
-build_deps='build-essential ninja-build pkg-config git ca-certificates curl libjson-c-dev
+build_deps='build-essential meson ninja-build pkg-config git ca-certificates curl libjson-c-dev
 python3-pip python3-setuptools python3-dev python3-gi python3-protobuf
 libglib2.0-dev libgudev-1.0-dev libudev-dev
 libqmi-glib-dev libmbim-glib-dev libqrtr-glib-dev
@@ -89,8 +89,8 @@ apt-get update -qq
 apt-get install -y -qq --no-install-recommends $(printf '%s' "$build_deps" | tr '\n' ' ') >/dev/null
 echo 'build dependencies present'"
 
-# libssc 0.4.4 asks for meson >= 1.4.0 and noble ships 1.3.2.  Install a newer
-# one with pip, inside this throwaway chroot only.
+# libssc 0.4.4 asks for meson >= 1.4.0. Ubuntu 26.04 ships a newer meson, so
+# this pip fallback only triggers if an older suite is requested.
 run 'if ! command -v meson >/dev/null || \
 	dpkg --compare-versions "$(meson --version)" lt 1.4.0; then
 	pip3 install --break-system-packages --quiet "meson>=1.4,<2" >/dev/null
@@ -292,7 +292,7 @@ DESTDIR=/build/stage-isp meson install --no-rebuild -C output
 echo 'iio-sensor-proxy built'"
 
 package_tree /build/stage-isp iio-sensor-proxy "$isp_pkgver" \
-	'libc6, dbus, libglib2.0-0t64, libgudev-1.0-0, libssc (>= 0.4.4-gts9u3)' \
+	"libc6, dbus, libglib2.0-0t64, libgudev-1.0-0, libpolkit-gobject-1-0, libssc (>= $libssc_pkgver)" \
 	'IIO sensors to D-Bus proxy, built with Qualcomm SSC support'
 
 step 'results'
