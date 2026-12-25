@@ -1,0 +1,108 @@
+# Collects open-source build artifacts from completed GitHub Actions runs on
+# this repository, verifies their checksums, and publishes them as a GitHub
+# Release so they never expire after the 3-7 day Actions artifact retention.
+#
+# Run manually from Actions -> "Publish Ubuntu 26.04 release" -> Run workflow.
+name: Publish Ubuntu 26.04 release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v26.04-pre1)'
+        type: string
+        default: 'v26.04-pre1'
+        required: true
+      title:
+        description: 'Release title'
+        type: string
+        default: 'Ubuntu 26.04 LTS (Resolute) ARM64 Open-Source Build Artifacts'
+        required: true
+      run_ids:
+        description: 'Comma-separated workflow run IDs to collect artifacts from'
+        type: string
+        required: true
+      prerelease:
+        description: 'Mark release as pre-release'
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ inputs.tag }}
+      TITLE: ${{ inputs.title }}
+      RUN_IDS: ${{ inputs.run_ids }}
+      PRERELEASE: ${{ inputs.prerelease }}
+    steps:
+      - name: Download and verify workflow artifacts
+        run: |
+          set -euo pipefail
+          mkdir -p dl stage
+          IFS=',' read -ra ids <<< "$RUN_IDS"
+          for raw in "${ids[@]}"; do
+            rid=$(echo "$raw" | tr -d '[:space:]')
+            [ -n "$rid" ] || continue
+            echo "== Downloading artifacts from run $rid"
+            gh run download "$rid" -R "$GITHUB_REPOSITORY" -D "dl/run-$rid"
+          done
+
+          echo "== Verifying per-artifact checksums"
+          while IFS= read -r sf; do
+            (cd "$(dirname "$sf")" && sha256sum -c SHA256SUMS)
+          done < <(find dl -name SHA256SUMS | sort)
+
+          echo "== Staging payload files"
+          find dl -type f \( -name '*.deb' -o -name '*.tar.zst' -o -name '*.flatpak' \) \
+            -exec cp -v {} stage/ \;
+          (cd stage && LC_ALL=C sha256sum * > SHA256SUMS && cat SHA256SUMS)
+          ls -lh stage/
+
+      - name: Publish GitHub Release
+        run: |
+          set -euo pipefail
+          cat > notes.md <<EOF
+          Pre-built **open-source** ARM64 artifacts for the **Ubuntu 26.04 LTS (\`resolute\`)** Galaxy Tab S9 Wi-Fi (\`SM-X710\` / \`gts9wifi\`) port, compiled natively on \`ubuntu-26.04-arm\` GitHub Actions runners from branch \`${GITHUB_REF_NAME}\`.
+
+          > **Note:** No proprietary Samsung or Qualcomm firmware is included. All binaries are CI-verified on native Ubuntu 26.04 ARM64; on-device hardware testing on a physical Tab S9 happens once you assemble the rootfs with your tablet's own extracted firmware.
+
+          ### Included assets
+          - **Kernel:** \`gts9wifi-kernel-out.tar.zst\` — mainline Linux 7.2 + all 22 \`gts9wifi\` patches (\`Image.gz\`, \`sm8550-samsung-gts9wifi.dtb\`, stripped \`/lib/modules\`, \`kernel.release\`)
+          - **Sensors:** \`libssc_*_arm64.deb\`, \`hexagonrpcd_*_arm64.deb\`, \`iio-sensor-proxy_*_arm64.deb\`
+          - **Cameras (PipeWire 1.6):** \`libcamera-gts9u_*_arm64.deb\`, \`libspa-0.2-libcamera-gts9u_*_arm64.deb\`
+          - **Fingerprint (EL721 + Mutter 18 bridge):** \`libfprint-2-2_*_arm64.deb\`, \`gts9wifi-fingerprint-out.tar.zst\`
+          - **Video acceleration (Qualcomm Iris VA-API):** \`qcom-va-driver_*_arm64.deb\`
+          - **Recovery loader:** \`gts9wifi-recovery-loader.tar.zst\` (\`gts9w-tool\`, \`update-binary\`)
+          - **GalaxyDeck / gaming extras:** \`gts9wifi-turnip-*.tar.zst\`, \`gts9wifi-gamescope-*.tar.zst\`, \`gts9wifi-gyropad-*.tar.zst\`, \`chiaki-ng-gts9wifi.flatpak\`
+          - **Checksums:** \`SHA256SUMS\`
+
+          ### Staging for final rootfs / installer assembly
+          Place the unpacked files under \`\$GTS9WIFI_ROOT/build/\` before running \`scripts/build-gts9wifi-rootfs.sh\`, \`scripts/build-gts9wifi-bundle.sh\`, and \`scripts/build-gts9wifi-installer.sh\` (see \`docs/gts9wifi/BUILDING.md\`):
+          - Extract \`gts9wifi-kernel-out.tar.zst\` → \`build/gts9wifi-kernel/out/\`
+          - Copy all \`*.deb\` → \`build/gts9wifi-ultra/out/packages/\`
+          - Extract \`gts9wifi-fingerprint-out.tar.zst\` → \`build/gts9wifi-ultra/out/fingerprint/\`
+          - Extract \`gts9wifi-recovery-loader.tar.zst\` → \`build/gts9wifi-recovery-loader/\`
+          - Copy \`chiaki-ng-gts9wifi.flatpak\` → \`build/chiaki-ng/chiaki-ng-gts9wifi.flatpak\` (or pass \`GTS9WIFI_CHIAKI=0\`)
+          EOF
+
+          if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber stage/*
+            gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --title "$TITLE" --notes-file notes.md
+          else
+            flags=()
+            [ "$PRERELEASE" = "true" ] && flags+=(--prerelease)
+            gh release create "$TAG" \
+              -R "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_REF_NAME" \
+              --title "$TITLE" \
+              --notes-file notes.md \
+              "${flags[@]}" \
+              stage/*
+          fi
