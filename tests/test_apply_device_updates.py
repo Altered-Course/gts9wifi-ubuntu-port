@@ -93,6 +93,13 @@ class TestApplyDeviceUpdates(unittest.TestCase):
             gschema = (root / "usr/share/glib-2.0/schemas/98-gts9wifi-device.gschema.override").read_text(encoding="utf-8")
             self.assertIn("font-antialiasing='grayscale'", gschema)
 
+            gsk = (root / "etc/environment.d/61-gts9wifi-gsk.conf").read_text(encoding="utf-8")
+            self.assertIn("GSK_RENDERER=vulkan", gsk)
+            self.assertIn("TU_DEBUG=flushall", gsk)
+            # gts9wifi-steam is optional and must not be created if absent.
+            steam = root / "usr/libexec/gts9wifi-steam"
+            self.assertFalse(steam.exists())
+
             dock = (root / "usr/share/glib-2.0/schemas/99-gts9wifi-android.gschema.override").read_text(encoding="utf-8")
             self.assertIn("tab9-extras.desktop", dock)
             self.assertIn("org.gnome.Software.desktop", dock)
@@ -108,13 +115,16 @@ class TestApplyDeviceUpdates(unittest.TestCase):
             old_120_backups = list((root / "var/backups").glob("gts9wifi-device-updates-*/usr/lib/systemd/user/org.gnome.Shell@wayland.service.d/10-gts9wifi-120hz.conf"))
             self.assertEqual(len(old_120_backups), 1)
 
-            # Re-running must be idempotent on fstab (no duplicate commit=60).
+            # Re-running with an existing gts9wifi-steam updates it and stays idempotent on fstab.
+            steam.parent.mkdir(parents=True, exist_ok=True)
+            steam.write_text("#!/bin/bash\n# old steam\n", encoding="utf-8")
             res2 = subprocess.run(
                 ["bash", str(SCRIPT), "--root", td],
                 capture_output=True, text=True, check=False,
             )
             self.assertEqual(res2.returncode, 0, res2.stderr)
             self.assertEqual(fstab.read_text(encoding="utf-8").count("commit=60"), 1)
+            self.assertIn("unset TU_DEBUG", steam.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

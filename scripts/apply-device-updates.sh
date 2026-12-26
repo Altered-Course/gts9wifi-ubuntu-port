@@ -55,6 +55,7 @@ done
 FILES=(
 	"0755|device/usr/bin/gts9wifi-doctor|/usr/bin/gts9wifi-doctor"
 	"0644|device/etc/apt/preferences.d/gts9wifi-sensors|/etc/apt/preferences.d/gts9wifi-sensors"
+	"0644|device/etc/environment.d/61-gts9wifi-gsk.conf|/etc/environment.d/61-gts9wifi-gsk.conf"
 	"0755|device/usr/libexec/gts9wifi-power-profile|/usr/libexec/gts9wifi-power-profile"
 	"0644|device/usr/lib/systemd/user/org.gnome.Shell@.service.d/10-gts9wifi-120hz.conf|/usr/lib/systemd/user/org.gnome.Shell@.service.d/10-gts9wifi-120hz.conf"
 	"0644|device/usr/lib/udev/rules.d/71-gts9wifi-mmc-readahead.rules|/usr/lib/udev/rules.d/71-gts9wifi-mmc-readahead.rules"
@@ -67,12 +68,17 @@ FILES=(
 	"0644|dualboot/99-gts9wifi-android.gschema.override|/usr/share/glib-2.0/schemas/99-gts9wifi-android.gschema.override"
 )
 
+# Updated only when already present on the target (e.g. GalaxyDeck installs).
+OPTIONAL_EXISTING_FILES=(
+	"0755|packaging/steam/gts9wifi-steam|/usr/libexec/gts9wifi-steam"
+)
+
 # Obsolete files superseded by Ubuntu 26.04 / GNOME 50 equivalents.
 OBSOLETE_FILES=(
 	"/usr/lib/systemd/user/org.gnome.Shell@wayland.service.d/10-gts9wifi-120hz.conf"
 )
 
-for entry in "${FILES[@]}"; do
+for entry in "${FILES[@]}" "${OPTIONAL_EXISTING_FILES[@]}"; do
 	IFS='|' read -r _ src _ <<< "$entry"
 	[ -f "$repo_dir/$src" ] || { echo "missing source file in repo: $src" >&2; exit 1; }
 done
@@ -80,7 +86,7 @@ done
 # Remote SSH mode: upload a tiny tarball via scp, then run remotely with a real TTY for sudo.
 if [ -n "$ssh_target" ]; then
 	rel_paths=("scripts/apply-device-updates.sh")
-	for entry in "${FILES[@]}"; do
+	for entry in "${FILES[@]}" "${OPTIONAL_EXISTING_FILES[@]}"; do
 		IFS='|' read -r _ src _ <<< "$entry"
 		rel_paths+=("$src")
 	done
@@ -151,6 +157,19 @@ for entry in "${FILES[@]}"; do
 	backup_existing "$dst"
 	install -D -m "$mode" "$repo_dir/$src" "$full_dst"
 	echo "  installed ($mode): $full_dst"
+done
+
+for entry in "${OPTIONAL_EXISTING_FILES[@]}"; do
+	IFS='|' read -r mode src dst <<< "$entry"
+	full_dst=$(dest_path "$dst")
+	[ -e "$full_dst" ] || continue
+	if [ "$dry_run" -eq 1 ]; then
+		echo "  [dry-run] backup & update ($mode): $full_dst"
+		continue
+	fi
+	backup_existing "$dst"
+	install -D -m "$mode" "$repo_dir/$src" "$full_dst"
+	echo "  updated ($mode):   $full_dst"
 done
 
 for obs in "${OBSOLETE_FILES[@]}"; do

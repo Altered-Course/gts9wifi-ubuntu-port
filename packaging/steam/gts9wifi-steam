@@ -86,6 +86,11 @@ icd=/usr/lib/gts9wifi-turnip/share/vulkan/icd.d/freedreno_icd.aarch64.json
 if [ -f "$icd" ] && [ -z "$SYSTEM_MESA" ]; then
 	export VK_DRIVER_FILES="$icd"
 fi
+# Do not inherit the desktop GTK4 TU_DEBUG=flushall workaround into 3D games
+# (which need full Turnip throughput); explicit custom TU_DEBUG flags stay.
+if [ "${TU_DEBUG:-}" = flushall ]; then
+	unset TU_DEBUG
+fi
 
 # Wine asks PipeWire for a 5 ms buffer; with a game loading the CPU its audio
 # thread misses that often (measured: thousands of underruns on the game's
