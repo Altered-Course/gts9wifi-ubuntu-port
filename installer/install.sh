@@ -36,6 +36,7 @@ set -u
 OUTFD=$2
 ZIPFILE=$3
 MODE=${GTS9W_MODE:-recovery}
+SKIP_SD_WRITE=${GTS9W_SKIP_SD_WRITE:-0}
 TOOL=${GTS9W_TOOL:?started by update-binary or customize.sh}
 LOADER=${GTS9W_LOADER:?started by update-binary or customize.sh}
 BB=/dev/block/by-name
@@ -327,8 +328,13 @@ fi
 if [ $keep = 0 ]; then
 	ui "Copying the package to $(dirname $W) and verifying it..."
 	free_kb=$(df -k $(dirname $W) | tail -1 | tr -s ' ' | cut -d' ' -f4)
-	[ "${free_kb:-0}" -gt 2500000 ] || fail "Not enough space in $(dirname $W) (${free_kb} KB)"
-	files="sd.img.zst boot.img.zst init_boot.img.zst vendor_boot.img.zst dtbo.img.zst restore.sh"
+	if [ "$SKIP_SD_WRITE" = 1 ]; then
+		[ "${free_kb:-0}" -gt 500000 ] || fail "Not enough space in $(dirname $W) (${free_kb} KB)"
+		files="boot.img.zst init_boot.img.zst vendor_boot.img.zst dtbo.img.zst restore.sh"
+	else
+		[ "${free_kb:-0}" -gt 2500000 ] || fail "Not enough space in $(dirname $W) (${free_kb} KB)"
+		files="sd.img.zst boot.img.zst init_boot.img.zst vendor_boot.img.zst dtbo.img.zst restore.sh"
+	fi
 else
 	files="restore.sh"
 fi
@@ -514,38 +520,55 @@ fi
 
 # ---- 3. confirm ------------------------------------------------------------
 # (Already answered when the card held Ubuntu.)
-[ $erase_ok = 1 ] ||
-ask "WARNING: EVERYTHING on the microSD card" \
-	"($((card / 1953125)) GB) will be ERASED and Ubuntu installed." \
-	"Android and the internal storage are not changed." \
-	"Continue?" || fail "Cancelled; nothing was written"
+if [ "$SKIP_SD_WRITE" = 1 ]; then
+	ask "Keep the already-verified Ubuntu microSD card," \
+		"save android-restore.zip + ubuntu-boot.zip to GTS9W_BACK," \
+		"and write the Ubuntu boot images? (Card will NOT be erased.)" \
+		"Continue?" || fail "Cancelled; nothing was written"
+else
+	[ $erase_ok = 1 ] ||
+	ask "WARNING: EVERYTHING on the microSD card" \
+		"($((card / 1953125)) GB) will be ERASED and Ubuntu installed." \
+		"Android and the internal storage are not changed." \
+		"Continue?" || fail "Cancelled; nothing was written"
+fi
 
 # ---- 4. microSD ------------------------------------------------------------
-release_sd
-ui ""
-ui "Writing Ubuntu to the SD card (a few minutes)..."
-{ $TOOL unzstd $W/pay/sd.img.zst $SD; echo "rc $?"; } | while read pct rc; do
-	if [ "$pct" = rc ]; then echo $rc > $W/unzstd.rc; else ui "  %$pct"; fi
-done
-[ "$(cat $W/unzstd.rc 2>/dev/null)" = 0 ] || fail "Writing the SD card failed; boot partitions NOT changed"
-rm -f $W/pay/sd.img.zst
-sync
-ui "Reading back to verify..."
-[ "$(head -c $raw_size $SD | sha256sum | cut -d' ' -f1)" = "$raw_sha" ] ||
-	fail "SD card read-back failed; boot partitions NOT changed"
-# New partition table.  In Android, ueventd (re)creates the partition nodes
-# only after vold has looked at the new disk, which took longer than 10 s on
-# the tablet: wait up to 60 s, then make missing nodes from sysfs.
-blockdev --rereadpt $SD
-i=0
-while [ ! -b ${SD}p3 ] && [ $i -lt 120 ]; do sleep 0.5; i=$((i + 1)); done
-for n in 1 2 3; do
-	[ -b ${SD}p$n ] && continue
-	d=$(cat /sys/block/$SD_NAME/${SD_NAME}p$n/dev 2>/dev/null) || continue
-	mknod ${SD}p$n b ${d%%:*} ${d##*:}
-done
-[ -b ${SD}p1 ] && [ -b ${SD}p3 ] || fail "SD partitions did not appear; boot partitions NOT changed"
-ui "SD card OK."
+if [ "$SKIP_SD_WRITE" = 1 ]; then
+	[ -b ${SD}p1 ] && [ -b ${SD}p2 ] && [ -b ${SD}p3 ] ||
+		fail "Expected Ubuntu SD partitions (${SD}p1..p3) not found; boot partitions NOT changed"
+	ui "SD card OK (using already-verified partitions)."
+else
+	release_sd
+	ui ""
+	ui "Writing Ubuntu to the SD card (a few minutes)..."
+	{ $TOOL unzstd $W/pay/sd.img.zst $SD; echo "rc $?"; } | while read pct rc; do
+		if [ "$pct" = rc ]; then echo $rc > $W/unzstd.rc; else ui "  %$pct"; fi
+	done
+	[ "$(cat $W/unzstd.rc 2>/dev/null)" = 0 ] || fail "Writing the SD card failed; boot partitions NOT changed"
+	rm -f $W/pay/sd.img.zst
+	sync
+	ui "Reading back to verify..."
+	if [ "$(head -c $raw_size $SD | sha256sum | cut -d' ' -f1)" != "$raw_sha" ]; then
+		if grep -q "^${SD}p1 " /proc/mounts; then
+			fail "SD card read-back failed (recovery auto-mounted ${SD}p1 rw after write); boot partitions NOT changed"
+		fi
+		fail "SD card read-back failed; boot partitions NOT changed"
+	fi
+	# New partition table.  In Android, ueventd (re)creates the partition nodes
+	# only after vold has looked at the new disk, which took longer than 10 s on
+	# the tablet: wait up to 60 s, then make missing nodes from sysfs.
+	blockdev --rereadpt $SD
+	i=0
+	while [ ! -b ${SD}p3 ] && [ $i -lt 120 ]; do sleep 0.5; i=$((i + 1)); done
+	for n in 1 2 3; do
+		[ -b ${SD}p$n ] && continue
+		d=$(cat /sys/block/$SD_NAME/${SD_NAME}p$n/dev 2>/dev/null) || continue
+		mknod ${SD}p$n b ${d%%:*} ${d##*:}
+	done
+	[ -b ${SD}p1 ] && [ -b ${SD}p3 ] || fail "SD partitions did not appear; boot partitions NOT changed"
+	ui "SD card OK."
+fi
 
 # ---- 5. switch zips onto the card -----------------------------------------
 mkdir -p $W/ubuntu
