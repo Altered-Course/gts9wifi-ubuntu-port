@@ -11,6 +11,7 @@ each CPU policy's scaling_max_freq without polling:
   - balanced / performance: restore each cluster's full hardware maximum.
 """
 from pathlib import Path
+import os
 import shutil
 import signal
 import subprocess
@@ -23,7 +24,10 @@ NET_CLASS = Path('/sys/class/net')
 PROC = Path('/proc')
 NAME = 'org.freedesktop.UPower.PowerProfiles'
 OBJECT = '/org/freedesktop/UPower/PowerProfiles'
-COMPOSITOR_UCLAMP_MIN = 350
+COMPOSITOR_UCLAMP_BALANCED = 350
+COMPOSITOR_UCLAMP_PERFORMANCE = 512
+COMPOSITOR_NICE_ACTIVE = -5
+PERF_SCHEDUTIL_RATE_LIMIT_US = 500
 
 # Target caps (kHz) in power-saver mode; matched to the closest available OPP
 # <= target so the policy works across SM8550 kernel/OPP revisions.
@@ -57,6 +61,18 @@ def discover_policies():
         if (p / 'scaling_max_freq').exists() and (p / 'cpuinfo_max_freq').exists():
             policies[name] = (p, target)
     return policies
+
+
+def discover_schedutil_rate_limits(policies):
+    paths = {}
+    for name, (p, _) in policies.items():
+        rl = p / 'schedutil' / 'rate_limit_us'
+        if rl.exists():
+            try:
+                paths[name] = (rl, rl.read_text().strip())
+            except OSError:
+                continue
+    return paths
 
 
 def set_cpu_boost(enable):
@@ -98,17 +114,29 @@ def find_gnome_shell_pids():
     return pids
 
 
-def set_compositor_uclamp(min_util):
-    uclampset = shutil.which('uclampset') or '/usr/bin/uclampset'
-    if not Path(uclampset).exists():
-        return True
+def set_compositor_tuning(min_util, nice_val):
     pids = find_gnome_shell_pids()
     if not pids:
         return False
+    uclampset = shutil.which('uclampset') or '/usr/bin/uclampset'
+    has_uclamp = Path(uclampset).exists()
     for pid in pids:
-        subprocess.run(
-            [uclampset, '-a', '-p', pid, '-m', str(min_util)],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+        if has_uclamp:
+            subprocess.run(
+                [uclampset, '-a', '-p', pid, '-m', str(min_util)],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+        task_dir = PROC / pid / 'task'
+        tids = [pid]
+        if task_dir.is_dir():
+            try:
+                tids = [t.name for t in task_dir.iterdir() if t.name.isdigit()]
+            except OSError:
+                tids = [pid]
+        for tid in tids:
+            try:
+                os.setpriority(os.PRIO_PROCESS, int(tid), nice_val)
+            except OSError:
+                continue
     return True
 
 
@@ -120,6 +148,7 @@ def main():
 
     originals = {name: (p / 'scaling_max_freq').read_text().strip()
                  for name, (p, _) in policies.items()}
+    rate_limits = discover_schedutil_rate_limits(policies)
     boost_path = CPUFREQ / 'boost'
     original_boost = boost_path.read_text().strip() if boost_path.exists() else None
     last_written = {}
@@ -127,7 +156,8 @@ def main():
     loop = GLib.MainLoop()
     uclamp_retry_id = 0
     uclamp_retries_left = 0
-    current_uclamp = COMPOSITOR_UCLAMP_MIN
+    current_uclamp = COMPOSITOR_UCLAMP_BALANCED
+    current_nice = COMPOSITOR_NICE_ACTIVE
 
     def cancel_uclamp_retry():
         nonlocal uclamp_retry_id
@@ -137,7 +167,7 @@ def main():
 
     def retry_uclamp():
         nonlocal uclamp_retry_id, uclamp_retries_left
-        if set_compositor_uclamp(current_uclamp):
+        if set_compositor_tuning(current_uclamp, current_nice):
             uclamp_retry_id = 0
             return GLib.SOURCE_REMOVE
         uclamp_retries_left -= 1
@@ -146,12 +176,26 @@ def main():
             return GLib.SOURCE_REMOVE
         return GLib.SOURCE_CONTINUE
 
+    def apply_rate_limits(performance):
+        for rl, orig in rate_limits.values():
+            target = str(PERF_SCHEDUTIL_RATE_LIMIT_US) if performance else orig
+            try:
+                if rl.read_text().strip() != target:
+                    rl.write_text(target + '\n')
+            except OSError:
+                continue
+
     def apply(profile):
-        nonlocal current_uclamp, uclamp_retry_id, uclamp_retries_left
+        nonlocal current_uclamp, current_nice, uclamp_retry_id, uclamp_retries_left
         if profile == 'power-saver':
             saver = True
-        elif profile in ('balanced', 'performance'):
+            perf = False
+        elif profile == 'balanced':
             saver = False
+            perf = False
+        elif profile == 'performance':
+            saver = False
+            perf = True
         else:
             return
         boost_state = None
@@ -169,14 +213,27 @@ def main():
         if saver:
             # Disable boost AFTER capping scaling_max_freq so policy7 drops cleanly to 2.956 GHz max.
             boost_state = set_cpu_boost(False)
+        apply_rate_limits(perf)
         set_wifi_powersave(saver)
-        current_uclamp = 0 if saver else COMPOSITOR_UCLAMP_MIN
+        if saver:
+            current_uclamp = 0
+            current_nice = 0
+        elif perf:
+            current_uclamp = COMPOSITOR_UCLAMP_PERFORMANCE
+            current_nice = COMPOSITOR_NICE_ACTIVE
+        else:
+            current_uclamp = COMPOSITOR_UCLAMP_BALANCED
+            current_nice = COMPOSITOR_NICE_ACTIVE
         cancel_uclamp_retry()
-        if not set_compositor_uclamp(current_uclamp):
+        if not set_compositor_tuning(current_uclamp, current_nice):
             uclamp_retries_left = 15
             uclamp_retry_id = GLib.timeout_add_seconds(2, retry_uclamp)
         boost_msg = f' boost={boost_state}' if boost_state is not None else ''
-        print(f'power profile={profile}: {" ".join(applied)}{boost_msg} wifi_ps={"on" if saver else "off"} shell_uclamp={current_uclamp}', flush=True)
+        print(
+            f'power profile={profile}: {" ".join(applied)}{boost_msg} '
+            f'wifi_ps={"on" if saver else "off"} '
+            f'shell_uclamp={current_uclamp} shell_nice={current_nice}',
+            flush=True)
 
     def refresh(proxy, *_args):
         nonlocal failed
@@ -195,11 +252,11 @@ def main():
     proxy.connect('g-properties-changed', refresh)
     proxy.connect('notify::g-name-owner', refresh)
 
-    # Re-apply compositor uclamp if a new graphical user session starts later
-    # (e.g. after GDM login or session restart).
+    # Re-apply compositor uclamp/nice if a new graphical user session starts
+    # later (e.g. after GDM login or session restart).
     def schedule_uclamp_retry(*_args):
         cancel_uclamp_retry()
-        if not set_compositor_uclamp(current_uclamp):
+        if not set_compositor_tuning(current_uclamp, current_nice):
             nonlocal uclamp_retries_left, uclamp_retry_id
             uclamp_retries_left = 15
             uclamp_retry_id = GLib.timeout_add_seconds(2, retry_uclamp)
@@ -223,7 +280,8 @@ def main():
     def stop():
         try:
             cancel_uclamp_retry()
-            set_compositor_uclamp(0)
+            set_compositor_tuning(0, 0)
+            apply_rate_limits(False)
             for name, (p, _) in policies.items():
                 max_file = p / 'scaling_max_freq'
                 if name in last_written and max_file.read_text().strip() == last_written[name]:

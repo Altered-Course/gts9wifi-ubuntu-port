@@ -1,14 +1,19 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
-# Apply post-build Ubuntu 26.04 device fixes directly onto a running Galaxy
-# Tab S9 Wi-Fi (SM-X710) without rebuilding the 2 GB installer zip.
+# Apply post-build Ubuntu 26.04 device fixes and smoothness polish directly onto
+# a running Galaxy Tab S9 Wi-Fi (SM-X710) without rebuilding the 2 GB installer zip.
 #
 # Updates installed:
 #   - /usr/bin/gts9wifi-doctor (first-boot health checker & sanitized report)
 #   - /etc/apt/preferences.d/gts9wifi-sensors (pins hexagonrpcd + iio-sensor-proxy)
-#   - /usr/libexec/gts9wifi-power-profile (org.freedesktop.UPower.PowerProfiles)
+#   - /usr/libexec/gts9wifi-power-profile (UPower PowerProfiles, performance mode, compositor nice)
+#   - /usr/lib/systemd/user/org.gnome.Shell@.service.d/10-gts9wifi-120hz.conf (GNOME 50 120 Hz pacing)
+#   - /usr/lib/udev/rules.d/71-gts9wifi-mmc-readahead.rules (bfq scheduler + 256 KiB readahead)
+#   - /etc/firefox/policies/policies.json (RAM cache + 60s sessionstore on microSD)
+#   - /etc/systemd/journald.conf.d/20-gts9wifi-sdcard.conf (30m journal sync)
 #   - GNOME 50/51-ready backend lookup in gnome-gts9wifi & fingerprint overlay
-#   - /usr/share/glib-2.0/schemas/99-gts9wifi-android.gschema.override (dock apps)
+#   - OLED grayscale font antialiasing & fixed dock favorites gschema overrides
+#   - /etc/fstab microSD rootfs mount options (lazytime,commit=60) + fstrim.timer
 #
 # Usage:
 #   # On the tablet:
@@ -18,7 +23,7 @@
 #   bash scripts/apply-device-updates.sh --ssh ubuntu@172.16.42.1
 #
 # Options:
-#   --ssh USER@HOST   Stream files over SSH and apply remotely with sudo
+#   --ssh USER@HOST   Copy files over SSH and apply remotely with interactive sudo
 #   --dry-run         Show what would be backed up and installed without writing
 #   --root DIR        Install into an alternate rootfs directory (for testing)
 #   --force           Bypass the gts9wifi tablet safety check
@@ -32,7 +37,7 @@ target_root="/"
 force=0
 
 usage() {
-	sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'
+	sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 while [ $# -gt 0 ]; do
@@ -51,10 +56,20 @@ FILES=(
 	"0755|device/usr/bin/gts9wifi-doctor|/usr/bin/gts9wifi-doctor"
 	"0644|device/etc/apt/preferences.d/gts9wifi-sensors|/etc/apt/preferences.d/gts9wifi-sensors"
 	"0755|device/usr/libexec/gts9wifi-power-profile|/usr/libexec/gts9wifi-power-profile"
+	"0644|device/usr/lib/systemd/user/org.gnome.Shell@.service.d/10-gts9wifi-120hz.conf|/usr/lib/systemd/user/org.gnome.Shell@.service.d/10-gts9wifi-120hz.conf"
+	"0644|device/usr/lib/udev/rules.d/71-gts9wifi-mmc-readahead.rules|/usr/lib/udev/rules.d/71-gts9wifi-mmc-readahead.rules"
+	"0644|device/etc/firefox/policies/policies.json|/etc/firefox/policies/policies.json"
+	"0644|device/etc/systemd/journald.conf.d/20-gts9wifi-sdcard.conf|/etc/systemd/journald.conf.d/20-gts9wifi-sdcard.conf"
 	"0644|device/usr/share/gnome-shell/extensions/gnome-gts9wifi@tabs9linux/oskFocus.js|/usr/share/gnome-shell/extensions/gnome-gts9wifi@tabs9linux/oskFocus.js"
 	"0644|device/usr/share/gnome-shell/extensions/gnome-gts9wifi@tabs9linux/touchRightClick.js|/usr/share/gnome-shell/extensions/gnome-gts9wifi@tabs9linux/touchRightClick.js"
 	"0644|device/usr/share/gnome-shell/extensions/gts9wifi-fingerprint-overlay@tabs9linux/extension.js|/usr/share/gnome-shell/extensions/gts9wifi-fingerprint-overlay@tabs9linux/extension.js"
+	"0644|device/usr/share/glib-2.0/schemas/98-gts9wifi-device.gschema.override|/usr/share/glib-2.0/schemas/98-gts9wifi-device.gschema.override"
 	"0644|dualboot/99-gts9wifi-android.gschema.override|/usr/share/glib-2.0/schemas/99-gts9wifi-android.gschema.override"
+)
+
+# Obsolete files superseded by Ubuntu 26.04 / GNOME 50 equivalents.
+OBSOLETE_FILES=(
+	"/usr/lib/systemd/user/org.gnome.Shell@wayland.service.d/10-gts9wifi-120hz.conf"
 )
 
 for entry in "${FILES[@]}"; do
@@ -62,7 +77,7 @@ for entry in "${FILES[@]}"; do
 	[ -f "$repo_dir/$src" ] || { echo "missing source file in repo: $src" >&2; exit 1; }
 done
 
-# Remote SSH mode: stream a tiny tarball with this script + the 7 payload files.
+# Remote SSH mode: upload a tiny tarball via scp, then run remotely with a real TTY for sudo.
 if [ -n "$ssh_target" ]; then
 	rel_paths=("scripts/apply-device-updates.sh")
 	for entry in "${FILES[@]}"; do
@@ -72,9 +87,13 @@ if [ -n "$ssh_target" ]; then
 	remote_flags=""
 	[ "$dry_run" -eq 1 ] && remote_flags+=" --dry-run"
 	[ "$force" -eq 1 ] && remote_flags+=" --force"
-	echo "== Streaming updates to $ssh_target"
-	tar -C "$repo_dir" -czf - "${rel_paths[@]}" | \
-		ssh -t "$ssh_target" "set -euo pipefail; tmp=\$(mktemp -d /tmp/gts9wifi-update.XXXXXX); trap 'rm -rf \"\$tmp\"' EXIT; tar -xzf - -C \"\$tmp\"; sudo bash \"\$tmp/scripts/apply-device-updates.sh\"$remote_flags"
+	local_tar=$(mktemp /tmp/gts9wifi-updates.XXXXXX.tar.gz)
+	trap 'rm -f "$local_tar"' EXIT
+	tar -C "$repo_dir" -czf "$local_tar" "${rel_paths[@]}"
+	remote_tar="/tmp/gts9wifi-updates.$$.tar.gz"
+	echo "== Uploading updates to $ssh_target"
+	scp -q "$local_tar" "$ssh_target:$remote_tar"
+	ssh -t "$ssh_target" "set -euo pipefail; tmp=\$(mktemp -d /tmp/gts9wifi-update.XXXXXX); trap 'rm -rf \"\$tmp\" \"$remote_tar\"' EXIT; tar -xzf \"$remote_tar\" -C \"\$tmp\"; sudo bash \"\$tmp/scripts/apply-device-updates.sh\"$remote_flags"
 	exit 0
 fi
 
@@ -107,6 +126,16 @@ fi
 ts=$(date +%Y%m%d-%H%M%S)
 backup_dir=$(dest_path "/var/backups/gts9wifi-device-updates-$ts")
 
+backup_existing() {
+	local rel=$1
+	local full
+	full=$(dest_path "$rel")
+	if [ -e "$full" ]; then
+		mkdir -p "$backup_dir$(dirname "$rel")"
+		cp -a "$full" "$backup_dir$rel"
+	fi
+}
+
 echo "== gts9wifi Ubuntu 26.04 live device updates (root=$target_root${dry_run:+, dry-run})"
 for entry in "${FILES[@]}"; do
 	IFS='|' read -r mode src dst <<< "$entry"
@@ -119,13 +148,54 @@ for entry in "${FILES[@]}"; do
 		fi
 		continue
 	fi
-	if [ -e "$full_dst" ]; then
-		mkdir -p "$backup_dir$(dirname "$dst")"
-		cp -a "$full_dst" "$backup_dir$dst"
-	fi
+	backup_existing "$dst"
 	install -D -m "$mode" "$repo_dir/$src" "$full_dst"
 	echo "  installed ($mode): $full_dst"
 done
+
+for obs in "${OBSOLETE_FILES[@]}"; do
+	full_obs=$(dest_path "$obs")
+	[ -e "$full_obs" ] || continue
+	if [ "$dry_run" -eq 1 ]; then
+		echo "  [dry-run] backup & remove obsolete: $full_obs"
+		continue
+	fi
+	backup_existing "$obs"
+	rm -f "$full_obs"
+	rmdir "$(dirname "$full_obs")" 2>/dev/null || true
+	echo "  removed obsolete:  $full_obs"
+done
+
+# Upgrade /etc/fstab GTS9W_ROOT mount options to include lazytime,commit=60.
+fstab=$(dest_path "/etc/fstab")
+if [ -f "$fstab" ] && grep -q '^LABEL=GTS9W_ROOT[[:space:]]' "$fstab"; then
+	if ! grep -E '^LABEL=GTS9W_ROOT[[:space:]]' "$fstab" | grep -q 'commit=60'; then
+		if [ "$dry_run" -eq 1 ]; then
+			echo "  [dry-run] backup & update fstab:    $fstab (add lazytime,commit=60)"
+		else
+			backup_existing "/etc/fstab"
+			python3 - "$fstab" <<'PY'
+import sys
+path = sys.argv[1]
+lines = open(path, encoding='utf-8').read().splitlines(keepends=True)
+out = []
+for line in lines:
+    if line.startswith('LABEL=GTS9W_ROOT') and not line.lstrip().startswith('#'):
+        parts = line.split()
+        if len(parts) >= 4 and parts[1] == '/':
+            opts = [o for o in parts[3].split(',') if o]
+            for extra in ('noatime', 'lazytime', 'commit=60'):
+                if extra not in opts:
+                    opts.append(extra)
+            parts[3] = ','.join(opts)
+            line = '\t'.join(parts) + '\n'
+    out.append(line)
+open(path, 'w', encoding='utf-8').writelines(out)
+PY
+			echo "  updated fstab:     $fstab (added lazytime,commit=60)"
+		fi
+	fi
+fi
 
 if [ "$dry_run" -eq 1 ]; then
 	echo "== Dry run complete (no files changed)"
@@ -141,11 +211,22 @@ if [ "$target_root" = "/" ]; then
 		glib-compile-schemas /usr/share/glib-2.0/schemas/
 		echo "== Recompiled GLib schemas"
 	fi
-	if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet gts9wifi-power-profile.service 2>/dev/null; then
-		systemctl restart gts9wifi-power-profile.service
-		echo "== Restarted gts9wifi-power-profile.service"
+	if command -v udevadm >/dev/null 2>&1; then
+		udevadm control --reload-rules 2>/dev/null || true
+		udevadm trigger --subsystem-match=block --action=change 2>/dev/null || true
+		echo "== Reloaded udev block rules (bfq + 256 KiB readahead)"
+	fi
+	mount -o remount,noatime,lazytime,commit=60 / 2>/dev/null || true
+	if command -v systemctl >/dev/null 2>&1; then
+		if systemctl is-active --quiet gts9wifi-power-profile.service 2>/dev/null; then
+			systemctl restart gts9wifi-power-profile.service
+			echo "== Restarted gts9wifi-power-profile.service"
+		fi
+		systemctl restart systemd-journald.service 2>/dev/null || true
+		systemctl enable --now fstrim.timer >/dev/null 2>&1 || true
+		systemctl disable --now fwupd-refresh.timer >/dev/null 2>&1 || true
 	fi
 	echo ""
-	echo "Done! Log out and back in (or reboot) for GNOME Shell extension changes."
+	echo "Done! Log out and back in (or reboot) for 120 Hz GNOME Shell pacing, OLED fonts, and Firefox cache changes."
 	echo "Run 'gts9wifi-doctor --report' to verify all hardware subsystems."
 fi

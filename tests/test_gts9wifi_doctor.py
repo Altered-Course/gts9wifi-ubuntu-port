@@ -92,7 +92,8 @@ def healthy_probe() -> FakeProbe:
         "/dev/dri/renderD128": "",
         "/sys/class/backlight/ae94000.dsi.0/brightness": "1200",
         "/sys/class/backlight/ae94000.dsi.0/max_brightness": "4095",
-        "/usr/lib/systemd/user/org.gnome.Shell@wayland.service.d/10-gts9wifi-120hz.conf": "",
+        "/usr/lib/systemd/user/org.gnome.Shell@.service.d/10-gts9wifi-120hz.conf": "",
+        "/sys/block/mmcblk1/queue/scheduler": "mq-deadline kyber [bfq] none",
         "/usr/lib/gts9wifi-turnip/share/vulkan/icd.d/freedreno_icd.aarch64.json": "",
         "/usr/lib/gts9wifi-gamescope/bin/gamescope": "",
         "/sys/class/video4linux/video17/name": "qcom-iris-decoder",
@@ -123,6 +124,7 @@ def healthy_probe() -> FakeProbe:
         "/etc/update-manager/release-upgrades": "[DEFAULT]\nPrompt=never\n",
     }
     dirs = {
+        "/sys/block": ["mmcblk1", "zram0"],
         "/sys/class/video4linux": ["video17"],
         "/sys/class/net": ["lo", "wlan0"],
         "/sys/class/net/wlan0/wireless": [],
@@ -246,6 +248,19 @@ class TestGts9wifiDoctor(unittest.TestCase):
             content = out.read_text(encoding="utf-8")
             self.assertIn("gts9wifi-doctor", content)
             self.assertIn("Failed system units", content)
+
+    def test_obsolete_120hz_dropin_and_untuned_scheduler_warn(self):
+        probe = healthy_probe()
+        del probe.files["/usr/lib/systemd/user/org.gnome.Shell@.service.d/10-gts9wifi-120hz.conf"]
+        probe.files["/usr/lib/systemd/user/org.gnome.Shell@wayland.service.d/10-gts9wifi-120hz.conf"] = ""
+        probe.files["/sys/block/mmcblk1/queue/scheduler"] = "[mq-deadline] kyber bfq none"
+
+        results = doctor.run_checks(probe, sections=["storage", "graphics"])
+        by_name = {r.name: r for r in results}
+        self.assertEqual(by_name["120 Hz Mutter pacing drop-in"].status, doctor.WARN)
+        self.assertIn("obsolete", by_name["120 Hz Mutter pacing drop-in"].detail)
+        self.assertEqual(by_name["microSD I/O scheduler"].status, doctor.WARN)
+        self.assertIn("mq-deadline", by_name["microSD I/O scheduler"].detail)
 
 
 if __name__ == "__main__":

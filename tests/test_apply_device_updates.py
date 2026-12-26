@@ -47,6 +47,18 @@ class TestApplyDeviceUpdates(unittest.TestCase):
             old_pin.parent.mkdir(parents=True)
             old_pin.write_text("Package: iio-sensor-proxy\n", encoding="utf-8")
 
+            old_120 = root / "usr/lib/systemd/user/org.gnome.Shell@wayland.service.d/10-gts9wifi-120hz.conf"
+            old_120.parent.mkdir(parents=True)
+            old_120.write_text("[Service]\nEnvironment=CLUTTER_PAINT=disable-dynamic-max-render-time\n", encoding="utf-8")
+
+            fstab = root / "etc/fstab"
+            fstab.parent.mkdir(parents=True, exist_ok=True)
+            fstab.write_text(
+                "LABEL=GTS9W_ROOT\t/\text4\tdefaults,noatime,errors=remount-ro\t0 1\n"
+                "LABEL=GTS9W_BOOT\t/boot\text4\tdefaults,noatime\t0 2\n",
+                encoding="utf-8",
+            )
+
             res = subprocess.run(
                 ["bash", str(SCRIPT), "--root", td],
                 capture_output=True, text=True, check=False,
@@ -62,14 +74,47 @@ class TestApplyDeviceUpdates(unittest.TestCase):
 
             pp = (root / "usr/libexec/gts9wifi-power-profile").read_text(encoding="utf-8")
             self.assertIn("org.freedesktop.UPower.PowerProfiles", pp)
+            self.assertIn("COMPOSITOR_UCLAMP_PERFORMANCE", pp)
+
+            new_120 = root / "usr/lib/systemd/user/org.gnome.Shell@.service.d/10-gts9wifi-120hz.conf"
+            self.assertTrue(new_120.is_file())
+            self.assertIn("disable-dynamic-max-render-time", new_120.read_text(encoding="utf-8"))
+            self.assertFalse(old_120.exists())
+
+            udev = (root / "usr/lib/udev/rules.d/71-gts9wifi-mmc-readahead.rules").read_text(encoding="utf-8")
+            self.assertIn('ATTR{queue/scheduler}="bfq"', udev)
+
+            ff = (root / "etc/firefox/policies/policies.json").read_text(encoding="utf-8")
+            self.assertIn("browser.cache.disk.enable", ff)
+
+            jd = (root / "etc/systemd/journald.conf.d/20-gts9wifi-sdcard.conf").read_text(encoding="utf-8")
+            self.assertIn("SyncIntervalSec=30m", jd)
+
+            gschema = (root / "usr/share/glib-2.0/schemas/98-gts9wifi-device.gschema.override").read_text(encoding="utf-8")
+            self.assertIn("font-antialiasing='grayscale'", gschema)
 
             dock = (root / "usr/share/glib-2.0/schemas/99-gts9wifi-android.gschema.override").read_text(encoding="utf-8")
             self.assertIn("tab9-extras.desktop", dock)
             self.assertIn("org.gnome.Software.desktop", dock)
 
+            updated_fstab = fstab.read_text(encoding="utf-8")
+            self.assertIn("lazytime,commit=60", updated_fstab)
+            self.assertIn("LABEL=GTS9W_BOOT", updated_fstab)
+
             backups = list((root / "var/backups").glob("gts9wifi-device-updates-*/etc/apt/preferences.d/gts9wifi-sensors"))
             self.assertEqual(len(backups), 1)
             self.assertEqual(backups[0].read_text(encoding="utf-8"), "Package: iio-sensor-proxy\n")
+
+            old_120_backups = list((root / "var/backups").glob("gts9wifi-device-updates-*/usr/lib/systemd/user/org.gnome.Shell@wayland.service.d/10-gts9wifi-120hz.conf"))
+            self.assertEqual(len(old_120_backups), 1)
+
+            # Re-running must be idempotent on fstab (no duplicate commit=60).
+            res2 = subprocess.run(
+                ["bash", str(SCRIPT), "--root", td],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(res2.returncode, 0, res2.stderr)
+            self.assertEqual(fstab.read_text(encoding="utf-8").count("commit=60"), 1)
 
 
 if __name__ == "__main__":

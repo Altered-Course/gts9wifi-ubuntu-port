@@ -262,6 +262,25 @@ def check_storage(probe: SystemProbe) -> list[CheckResult]:
         "/dev/disk/by-label/GTS9W_BACK present" if has_back else "GTS9W_BACK label not detected",
         "" if has_back else "Needed for android-restore.zip and one-tap Switch to Android",
     ))
+
+    mmc_scheds = []
+    for blk in sorted(probe.list_dir("/sys/block")):
+        if not re.match(r"^mmcblk\d+$", blk):
+            continue
+        sched = probe.read_text(f"/sys/block/{blk}/queue/scheduler")
+        if sched:
+            m = re.search(r"\[([^\]]+)\]", sched)
+            mmc_scheds.append((blk, m.group(1) if m else sched))
+    if mmc_scheds:
+        summary = ", ".join(f"{b}={s}" for b, s in mmc_scheds)
+        all_tuned = all(s in ("bfq", "kyber") for _, s in mmc_scheds)
+        res.append(CheckResult(
+            "storage",
+            "microSD I/O scheduler",
+            PASS if all_tuned else WARN,
+            summary,
+            "" if all_tuned else "Expected bfq from 71-gts9wifi-mmc-readahead.rules",
+        ))
     return res
 
 
@@ -292,13 +311,20 @@ def check_graphics(probe: SystemProbe) -> list[CheckResult]:
     else:
         res.append(CheckResult("graphics", "Vulkan (system Turnip)", SKIP, "vulkaninfo not installed"))
 
-    has_120 = probe.exists("/usr/lib/systemd/user/org.gnome.Shell@wayland.service.d/10-gts9wifi-120hz.conf")
-    res.append(CheckResult(
-        "graphics",
-        "120 Hz Mutter pacing drop-in",
-        PASS if has_120 else WARN,
-        "10-gts9wifi-120hz.conf present" if has_120 else "missing 10-gts9wifi-120hz.conf",
-    ))
+    has_120 = probe.exists("/usr/lib/systemd/user/org.gnome.Shell@.service.d/10-gts9wifi-120hz.conf")
+    has_old_120 = probe.exists("/usr/lib/systemd/user/org.gnome.Shell@wayland.service.d/10-gts9wifi-120hz.conf")
+    if has_120:
+        res.append(CheckResult("graphics", "120 Hz Mutter pacing drop-in", PASS, "org.gnome.Shell@.service.d/10-gts9wifi-120hz.conf present"))
+    elif has_old_120:
+        res.append(CheckResult(
+            "graphics",
+            "120 Hz Mutter pacing drop-in",
+            WARN,
+            "only obsolete org.gnome.Shell@wayland.service.d drop-in present (inactive on GNOME 50)",
+            "Run scripts/apply-device-updates.sh to install org.gnome.Shell@.service.d/10-gts9wifi-120hz.conf",
+        ))
+    else:
+        res.append(CheckResult("graphics", "120 Hz Mutter pacing drop-in", WARN, "missing org.gnome.Shell@.service.d/10-gts9wifi-120hz.conf"))
 
     turnip_icd = probe.exists("/usr/lib/gts9wifi-turnip/share/vulkan/icd.d/freedreno_icd.aarch64.json")
     gamescope_bin = probe.exists("/usr/lib/gts9wifi-gamescope/bin/gamescope")
@@ -567,7 +593,7 @@ def check_desktop_safety(probe: SystemProbe) -> list[CheckResult]:
                 if state in ("ACTIVE", "ENABLED") or enabled == "Yes":
                     res.append(CheckResult("desktop-safety", f"GNOME extension {ext}", PASS, f"State={state}, Enabled={enabled}"))
                 elif state == "ERROR":
-                    res.append(CheckResult("desktop-safety", f"GNOME extension {ext}", FAIL, f"State={state}", f"Check: journalctl --user -u org.gnome.Shell@wayland -n 50"))
+                    res.append(CheckResult("desktop-safety", f"GNOME extension {ext}", FAIL, f"State={state}", "Check: journalctl --user -u 'org.gnome.Shell@*' -n 50"))
                 else:
                     res.append(CheckResult("desktop-safety", f"GNOME extension {ext}", WARN, f"State={state}, Enabled={enabled}"))
     else:
@@ -669,7 +695,7 @@ def collect_report_logs(probe: SystemProbe) -> str:
         ),
         (
             "Recent GNOME Shell errors",
-            ["journalctl", "--user", "-b", "--no-pager", "-p", "warning..err", "-n", "80", "-u", "org.gnome.Shell@wayland"],
+            ["journalctl", "--user", "-b", "--no-pager", "-p", "warning..err", "-n", "80", "-u", "org.gnome.Shell@*"],
         ),
         ("Kernel errors (dmesg)", ["dmesg", "-l", "err,crit,alert,emerg", "--ctime"]),
     ]

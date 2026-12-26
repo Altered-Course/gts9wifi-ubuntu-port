@@ -36,6 +36,22 @@
       "apz.frame_delay.enabled": {
         "Value": false,
         "Status": "default"
+      },
+      "browser.cache.disk.enable": {
+        "Value": false,
+        "Status": "default"
+      },
+      "browser.cache.memory.enable": {
+        "Value": true,
+        "Status": "default"
+      },
+      "browser.cache.memory.capacity": {
+        "Value": 524288,
+        "Status": "default"
+      },
+      "browser.sessionstore.interval": {
+        "Value": 60000,
+        "Status": "default"
       }
     }
   }

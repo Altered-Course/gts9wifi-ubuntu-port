@@ -18,3 +18,11 @@ power-button-action='nothing'
 [org.gnome.software]
 download-updates=false
 download-updates-notify=false
+
+# The Tab S9 uses a Pentile OLED subpixel layout where RGB subpixel
+# antialiasing introduces subtle color fringing; grayscale is crisper.
+[org.gnome.desktop.interface]
+font-antialiasing='grayscale'
+
+[org.gnome.desktop.interface:ubuntu]
+font-antialiasing='grayscale'

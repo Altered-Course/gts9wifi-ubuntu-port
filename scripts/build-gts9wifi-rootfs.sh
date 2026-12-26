@@ -128,7 +128,7 @@ echo '$timezone' > "\$t/etc/timezone"
 printf 'XKBMODEL="pc105"\nXKBLAYOUT="$keymap"\nXKBVARIANT=""\nXKBOPTIONS=""\nBACKSPACE="guess"\n' > "\$t/etc/default/keyboard"
 
 # Labels, never device numbers: SD and UFS enumeration order is not fixed.
-printf 'LABEL=GTS9W_ROOT\t/\text4\tdefaults,noatime,errors=remount-ro\t0 1\nLABEL=GTS9W_BOOT\t/boot\text4\tdefaults,noatime\t0 2\n' > "\$t/etc/fstab"
+printf 'LABEL=GTS9W_ROOT\t/\text4\tdefaults,noatime,lazytime,commit=60,errors=remount-ro\t0 1\nLABEL=GTS9W_BOOT\t/boot\text4\tdefaults,noatime\t0 2\n' > "\$t/etc/fstab"
 
 # LZ4 legacy initramfs: Samsung ABL concatenates the generic init_boot ramdisk
 # with the vendor_boot fragment and rejects a gzip generic ramdisk.
@@ -381,10 +381,11 @@ for unit in gts9wifi-usb-net.service gts9wifi-device-control.service \
 	gts9wifi-wifi-address.service gts9wifi-wifi-unbind.service gts9wifi-boot-animation.service \
 	gts9wifi-fingerprint-runtime.service gts9wifi-fingerprint-secure.service \
 	gts9wifi-fingerprint-ui.service gts9wifi-zram.service \
-	gts9wifi-power-profile.service \
+	gts9wifi-power-profile.service fstrim.timer \
 	ssh.service NetworkManager.service; do
 	chroot "$rootfs" systemctl enable "$unit" >/dev/null 2>&1 || echo "  ! could not enable $unit"
 done
+chroot "$rootfs" systemctl disable fwupd-refresh.timer >/dev/null 2>&1 || true
 
 # mmdebstrap leaves a copy of the build host's resolv.conf behind (here a
 # Tailscale one pointing at 100.100.100.100): with it, a fresh card has no DNS
