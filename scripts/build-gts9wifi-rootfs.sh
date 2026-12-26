@@ -128,7 +128,7 @@ echo '$timezone' > "\$t/etc/timezone"
 printf 'XKBMODEL="pc105"\nXKBLAYOUT="$keymap"\nXKBVARIANT=""\nXKBOPTIONS=""\nBACKSPACE="guess"\n' > "\$t/etc/default/keyboard"
 
 # Labels, never device numbers: SD and UFS enumeration order is not fixed.
-printf 'LABEL=GTS9W_ROOT\t/\text4\tdefaults,noatime,lazytime,commit=60,errors=remount-ro\t0 1\nLABEL=GTS9W_BOOT\t/boot\text4\tdefaults,noatime\t0 2\n' > "\$t/etc/fstab"
+printf 'LABEL=GTS9W_ROOT\t/\text4\tdefaults,noatime,lazytime,errors=remount-ro\t0 1\nLABEL=GTS9W_BOOT\t/boot\text4\tdefaults,noatime\t0 2\n' > "\$t/etc/fstab"
 
 # LZ4 legacy initramfs: Samsung ABL concatenates the generic init_boot ramdisk
 # with the vendor_boot fragment and rejects a gzip generic ramdisk.

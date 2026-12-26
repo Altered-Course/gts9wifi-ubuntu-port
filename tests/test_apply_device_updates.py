@@ -88,7 +88,7 @@ class TestApplyDeviceUpdates(unittest.TestCase):
             self.assertIn("browser.cache.disk.enable", ff)
 
             jd = (root / "etc/systemd/journald.conf.d/20-gts9wifi-sdcard.conf").read_text(encoding="utf-8")
-            self.assertIn("SyncIntervalSec=30m", jd)
+            self.assertIn("SyncIntervalSec=5m", jd)
 
             gschema = (root / "usr/share/glib-2.0/schemas/98-gts9wifi-device.gschema.override").read_text(encoding="utf-8")
             self.assertIn("font-antialiasing='grayscale'", gschema)
@@ -105,7 +105,8 @@ class TestApplyDeviceUpdates(unittest.TestCase):
             self.assertIn("org.gnome.Software.desktop", dock)
 
             updated_fstab = fstab.read_text(encoding="utf-8")
-            self.assertIn("lazytime,commit=60", updated_fstab)
+            self.assertIn("lazytime", updated_fstab)
+            self.assertNotIn("commit=60", updated_fstab)
             self.assertIn("LABEL=GTS9W_BOOT", updated_fstab)
 
             backups = list((root / "var/backups").glob("gts9wifi-device-updates-*/etc/apt/preferences.d/gts9wifi-sensors"))
@@ -123,7 +124,7 @@ class TestApplyDeviceUpdates(unittest.TestCase):
                 capture_output=True, text=True, check=False,
             )
             self.assertEqual(res2.returncode, 0, res2.stderr)
-            self.assertEqual(fstab.read_text(encoding="utf-8").count("commit=60"), 1)
+            self.assertEqual(fstab.read_text(encoding="utf-8").count("lazytime"), 1)
             self.assertIn("unset TU_DEBUG", steam.read_text(encoding="utf-8"))
 
 

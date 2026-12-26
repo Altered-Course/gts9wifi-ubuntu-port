@@ -185,12 +185,13 @@ for obs in "${OBSOLETE_FILES[@]}"; do
 	echo "  removed obsolete:  $full_obs"
 done
 
-# Upgrade /etc/fstab GTS9W_ROOT mount options to include lazytime,commit=60.
+# Upgrade /etc/fstab GTS9W_ROOT mount options to noatime,lazytime (without commit=60 for crash safety).
 fstab=$(dest_path "/etc/fstab")
 if [ -f "$fstab" ] && grep -q '^LABEL=GTS9W_ROOT[[:space:]]' "$fstab"; then
-	if ! grep -E '^LABEL=GTS9W_ROOT[[:space:]]' "$fstab" | grep -q 'commit=60'; then
+	if ! grep -E '^LABEL=GTS9W_ROOT[[:space:]]' "$fstab" | grep -q 'lazytime' || \
+	   grep -E '^LABEL=GTS9W_ROOT[[:space:]]' "$fstab" | grep -q 'commit=60'; then
 		if [ "$dry_run" -eq 1 ]; then
-			echo "  [dry-run] backup & update fstab:    $fstab (add lazytime,commit=60)"
+			echo "  [dry-run] backup & update fstab:    $fstab (ensure lazytime, default commit)"
 		else
 			backup_existing "/etc/fstab"
 			python3 - "$fstab" <<'PY'
@@ -202,8 +203,8 @@ for line in lines:
     if line.startswith('LABEL=GTS9W_ROOT') and not line.lstrip().startswith('#'):
         parts = line.split()
         if len(parts) >= 4 and parts[1] == '/':
-            opts = [o for o in parts[3].split(',') if o]
-            for extra in ('noatime', 'lazytime', 'commit=60'):
+            opts = [o for o in parts[3].split(',') if o and o != 'commit=60']
+            for extra in ('noatime', 'lazytime'):
                 if extra not in opts:
                     opts.append(extra)
             parts[3] = ','.join(opts)
@@ -211,7 +212,7 @@ for line in lines:
     out.append(line)
 open(path, 'w', encoding='utf-8').writelines(out)
 PY
-			echo "  updated fstab:     $fstab (added lazytime,commit=60)"
+			echo "  updated fstab:     $fstab (set noatime,lazytime)"
 		fi
 	fi
 fi
@@ -235,7 +236,7 @@ if [ "$target_root" = "/" ]; then
 		udevadm trigger --subsystem-match=block --action=change 2>/dev/null || true
 		echo "== Reloaded udev block rules (bfq + 256 KiB readahead)"
 	fi
-	mount -o remount,noatime,lazytime,commit=60 / 2>/dev/null || true
+	mount -o remount,noatime,lazytime / 2>/dev/null || true
 	if command -v systemctl >/dev/null 2>&1; then
 		if systemctl is-active --quiet gts9wifi-power-profile.service 2>/dev/null; then
 			systemctl restart gts9wifi-power-profile.service
