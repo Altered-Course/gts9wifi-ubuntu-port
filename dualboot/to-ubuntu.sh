@@ -41,8 +41,8 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# Locate the microSD block device dynamically (mmcblk0 on some Samsung stock
-# kernels, mmcblk1 on mainline/LineageOS/recovery; never internal UFS sd*).
+# Locate microSD and external USB mass-storage disks dynamically
+# (never internal UFS sd*).
 find_sd_name() {
     for _d in /sys/block/mmcblk[0-9] /sys/block/mmcblk[0-9][0-9]; do
         [ -f "$_d/device/type" ] || continue
@@ -54,32 +54,86 @@ find_sd_name() {
     return 1
 }
 
-find_sd_part() {
-    _sd=$(find_sd_name) || return 1
-    _label=$1
-    for _p in /dev/block/${_sd}p[0-9]*; do
-        [ -b "$_p" ] || continue
-        if blkid "$_p" 2>/dev/null | grep -Eq "^$_p:.*(LABEL|LABEL_FATBOOT)=\"$_label\""; then
-            echo "$_p"
-            return 0
+is_usb_disk_name() {
+    _n=$1
+    case "$_n" in
+        sd[a-z]|sd[a-z][a-z]) ;;
+        *) return 1 ;;
+    esac
+    [ -b "/dev/block/$_n" ] || return 1
+    [ -d "/sys/block/$_n" ] || return 1
+    _sz=$(cat "/sys/block/$_n/size" 2>/dev/null || echo 0)
+    [ "${_sz:-0}" -gt 0 ] 2>/dev/null || return 1
+    _real=$(readlink -f "/sys/block/$_n" 2>/dev/null || true)
+    case "$_real" in
+        *ufshc*|*/ufs/*) return 1 ;;
+        */usb*) ;;
+        *) return 1 ;;
+    esac
+    for _bn in boot init_boot vendor_boot dtbo super userdata; do
+        [ -e "$BB/$_bn" ] || continue
+        case "$(readlink -f "$BB/$_bn" 2>/dev/null || true)" in
+            /dev/block/${_n}[0-9]*) return 1 ;;
+        esac
+    done
+    return 0
+}
+
+list_removable_disks() {
+    for _d in /sys/block/mmcblk[0-9] /sys/block/mmcblk[0-9][0-9]; do
+        [ -f "$_d/device/type" ] || continue
+        if [ "$(cat "$_d/device/type" 2>/dev/null || true)" = SD ]; then
+            _name=${_d##*/}
+            [ -b "/dev/block/$_name" ] && echo "$_name"
         fi
     done
-    for _p in /dev/block/${_sd}p[0-9]*; do
-        [ -b "$_p" ] || continue
-        case "$_label" in
-            GTS9W_BACK)
-                if head -c 87 "$_p" 2>/dev/null | tail -c 16 | grep -a -q '^GTS9W_BACK *FAT32'; then
-                    echo "$_p"
-                    return 0
-                fi
-                ;;
-            GTS9W_ROOT)
-                if head -c 1160 "$_p" 2>/dev/null | tail -c 16 | grep -a -q 'GTS9W_ROOT'; then
-                    echo "$_p"
-                    return 0
-                fi
-                ;;
-        esac
+    for _d in /sys/block/sd[a-z] /sys/block/sd[a-z][a-z]; do
+        [ -d "$_d" ] || continue
+        _name=${_d##*/}
+        is_usb_disk_name "$_name" && echo "$_name"
+    done
+}
+
+list_disk_parts() {
+    case "$1" in
+        *[0-9])
+            for _p in /dev/block/${1}p[0-9]*; do [ -b "$_p" ] && echo "$_p"; done
+            ;;
+        *)
+            for _p in /dev/block/${1}[0-9]*; do [ -b "$_p" ] && echo "$_p"; done
+            ;;
+    esac
+}
+
+find_sd_part() {
+    _label=$1
+    _disks=$(list_removable_disks)
+    [ -n "$_disks" ] || return 1
+    for _disk in $_disks; do
+        for _p in $(list_disk_parts "$_disk"); do
+            if blkid "$_p" 2>/dev/null | grep -Eq "^$_p:.*(LABEL|LABEL_FATBOOT)=\"$_label\""; then
+                echo "$_p"
+                return 0
+            fi
+        done
+    done
+    for _disk in $_disks; do
+        for _p in $(list_disk_parts "$_disk"); do
+            case "$_label" in
+                GTS9W_BACK)
+                    if head -c 87 "$_p" 2>/dev/null | tail -c 16 | grep -a -q '^GTS9W_BACK *FAT32'; then
+                        echo "$_p"
+                        return 0
+                    fi
+                    ;;
+                GTS9W_ROOT)
+                    if head -c 1160 "$_p" 2>/dev/null | tail -c 16 | grep -a -q 'GTS9W_ROOT'; then
+                        echo "$_p"
+                        return 0
+                    fi
+                    ;;
+            esac
+        done
     done
     return 1
 }

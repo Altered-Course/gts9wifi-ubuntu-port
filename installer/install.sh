@@ -10,38 +10,41 @@
 # with the tool appended, reused for the two switch zips).
 #
 # Order, chosen so that a failure at any step leaves a bootable Android:
-#   1. checks: device, microSD (/dev/block/mmcblk1 only, not adopted as
-#      internal storage), boot partitions, free space; stage the payload and
-#      verify every sha256
+#   1. checks: device, target removable disk (microSD or USB drive, never
+#      internal UFS, not adopted as internal storage), boot partitions, free
+#      space; stage the payload and verify every sha256
 #   2. Android backup: read this tablet's own boot, init_boot, vendor_boot and
 #      dtbo, whatever Android version it runs, and build android-restore.zip
 #      from them (an Ubuntu set already in the partitions is detected and
 #      never "backed up")
-#   3. ask: the microSD will be erased (Volume Up = yes, Volume Down = no)
-#   4. write the Ubuntu microSD image, read it back
+#   3. ask: the microSD / USB drive will be erased (Volume Up = yes, Volume Down = no)
+#   4. write the Ubuntu disk image, read it back
 #   5. build ubuntu-boot.zip from this zip's Ubuntu boot images and put both
-#      switch zips on the card's FAT partition GTS9W_BACK; in Android also the
+#      switch zips on the drive's FAT partition GTS9W_BACK; in Android also the
 #      fingerprint sensor's calibration (only readable there), which Ubuntu
 #      installs at boot (gts9wifi-import-backup).  Ubuntu's root filesystem
 #      is never written.
 #   6. only now write the four Ubuntu boot images, read them back
 # Android's userdata, super, vbmeta and everything else are never written.
 #
-# In Android, a card that already holds Ubuntu is kept unless the user says
-# YES to erasing it: then only the
-# Android backup and the calibration are refreshed (and the Magisk module is
-# installed); boot partitions and the card's Ubuntu stay as they are.
+# In Android, a drive that already holds Ubuntu is kept unless the user says
+# YES to erasing it: then only the Android backup and the calibration are
+# refreshed (and the Magisk module is installed); boot partitions and Ubuntu
+# stay as they are.
 set -u
 
 OUTFD=$2
 ZIPFILE=$3
 MODE=${GTS9W_MODE:-recovery}
-SKIP_SD_WRITE=${GTS9W_SKIP_SD_WRITE:-0}
+SKIP_SD_WRITE=${GTS9W_SKIP_SD_WRITE:-${GTS9W_SKIP_WRITE:-0}}
+TARGET_PREF=${GTS9W_TARGET:-}
 TOOL=${GTS9W_TOOL:?started by update-binary or customize.sh}
 LOADER=${GTS9W_LOADER:?started by update-binary or customize.sh}
 BB=/dev/block/by-name
 SD=""
 SD_NAME=""
+SD_KIND="sd"
+SD_DESC="microSD card"
 SD_MAJ=179
 BACK_DIR=""
 BACK_MOUNTED=0
@@ -77,6 +80,28 @@ size_of() {
 		dtbo) echo 16777216 ;;
 	esac
 }
+# Partition device/sysfs name for disk $1 and partition number $2:
+#   mmcblk1 + 3 -> mmcblk1p3,  sdg + 3 -> sdg3
+part_path() {
+	case "$1" in
+		*[0-9]) echo "${1}p${2}" ;;
+		*)      echo "${1}${2}" ;;
+	esac
+}
+list_disk_parts() {
+	case "$1" in
+		*[0-9])
+			for _p in ${1}p[0-9]*; do [ -b "$_p" ] && echo "$_p"; done
+			;;
+		*)
+			for _p in ${1}[0-9]*; do [ -b "$_p" ] && echo "$_p"; done
+			;;
+	esac
+}
+disk_has_ubuntu() {
+	_p3=$(part_path "$1" 3)
+	[ -b "$_p3" ] && head -c 1160 "$_p3" 2>/dev/null | tail -c 16 | grep -a -q GTS9W_ROOT
+}
 # YES -> 0; NO or 60 s without an answer -> 1.  Recovery: Volume Up / Down.
 # Android swaps the two keys with the screen rotation (the key that turns
 # the volume down in landscape sends Volume Up), so there it counts presses
@@ -103,6 +128,42 @@ find_sd_name() {
 		if [ "$(cat "$_d/device/type" 2>/dev/null)" = SD ]; then
 			_name=${_d##*/}
 			[ -b "/dev/block/$_name" ] && { echo "$_name"; return 0; }
+		fi
+	done
+	return 1
+}
+# Verify that sdX is a genuine external USB mass-storage disk (never internal UFS).
+is_usb_disk_name() {
+	_n=$1
+	case "$_n" in
+		sd[a-z]|sd[a-z][a-z]) ;;
+		*) return 1 ;;
+	esac
+	[ -b "/dev/block/$_n" ] || return 1
+	[ -d "/sys/block/$_n" ] || return 1
+	_sz=$(cat "/sys/block/$_n/size" 2>/dev/null || echo 0)
+	[ "${_sz:-0}" -gt 0 ] 2>/dev/null || return 1
+	_real=$(readlink -f "/sys/block/$_n" 2>/dev/null || true)
+	case "$_real" in
+		*ufshc*|*/ufs/*) return 1 ;;
+		*/usb*) ;;
+		*) return 1 ;;
+	esac
+	for _bn in boot init_boot vendor_boot dtbo super userdata; do
+		[ -e "$BB/$_bn" ] || continue
+		case "$(readlink -f "$BB/$_bn" 2>/dev/null)" in
+			/dev/block/${_n}[0-9]*) return 1 ;;
+		esac
+	done
+	return 0
+}
+find_usb_name() {
+	for _d in /sys/block/sd[a-z] /sys/block/sd[a-z][a-z]; do
+		[ -d "$_d" ] || continue
+		_name=${_d##*/}
+		if is_usb_disk_name "$_name"; then
+			echo "$_name"
+			return 0
 		fi
 	done
 	return 1
@@ -143,35 +204,68 @@ find_mount_entry() {
 	done < "$_mfile"
 	return 1
 }
-# Before the card is erased.  Android's vold mounts the card's FAT itself
+# List vold public volume IDs (public:M,m) belonging to $SD's partitions.
+disk_vold_ids() {
+	_found=0
+	for _p in $(list_disk_parts "$SD"); do
+		_mm=$(dev_maj_min "$_p" 2>/dev/null) || continue
+		[ -n "$_mm" ] || continue
+		echo "public:${_mm%%:*},${_mm##*:}"
+		_found=1
+	done
+	if [ "$_found" = 0 ] && [ "$SD_KIND" = sd ]; then
+		sm list-volumes public 2>/dev/null | grep -o "public:${SD_MAJ},[0-9]*"
+	fi
+}
+disk_vold_mounted() {
+	_vids=$(disk_vold_ids)
+	if [ -n "$_vids" ]; then
+		for _v in $_vids; do
+			grep -q "^/dev/block/vold/$_v " /proc/mounts && return 0
+		done
+		return 1
+	fi
+	[ "$SD_KIND" = sd ] && grep -q "^/dev/block/vold/public:${SD_MAJ}," /proc/mounts
+}
+# Before the drive is erased.  Android's vold mounts the drive's FAT itself
 # (shown as /dev/block/vold/public:<maj>,<min>): ask it to let go.
 release_sd() {
 	if [ $MODE = android ]; then
-		for v in $(sm list-volumes public 2>/dev/null | grep -o "public:${SD_MAJ},[0-9]*"); do
+		for v in $(disk_vold_ids); do
 			sm unmount $v
 		done
 		i=0
-		while grep -q "^/dev/block/vold/public:${SD_MAJ}," /proc/mounts && [ $i -lt 20 ]; do
+		while disk_vold_mounted && [ $i -lt 20 ]; do
 			sleep 0.5; i=$((i + 1))
 		done
-		grep -q "^/dev/block/vold/public:${SD_MAJ}," /proc/mounts && fail "Android did not release the SD card"
+		disk_vold_mounted && fail "Android did not release the $SD_DESC"
 	fi
-	for m in $(grep "^$SD" /proc/mounts | cut -d' ' -f2); do
-		umount "$m" || fail "Could not unmount the SD card: $m"
+	for _mdev in "$SD" $(list_disk_parts "$SD"); do
+		for m in $(awk -v d="$_mdev" '$1 == d { print $2 }' /proc/mounts 2>/dev/null); do
+			umount "$m" || fail "Could not unmount the $SD_DESC: $m"
+		done
 	done
 }
-# GTS9W_BACK at $BACK_DIR.  After the card was written, Android's vold finds
+# GTS9W_BACK at $BACK_DIR.  After the drive was written, Android's vold finds
 # the new FAT partition, checks it (fsck) and mounts it (via sdfat on Samsung
 # stock ROM or vfat on LineageOS): wait for that, so nothing writes during its
 # fsck, then reuse vold's writable mount or mount with sdfat -> vfat -> auto.
 mount_back() {
+	_part=$(part_path "$SD" 1)
+	_mm=$(dev_maj_min "$_part" 2>/dev/null)
+	_vdev=""
+	[ -n "$_mm" ] && _vdev="/dev/block/vold/public:${_mm%%:*},${_mm##*:}"
 	if [ $MODE = android ]; then
 		i=0
-		while ! grep -q "^/dev/block/vold/public:${SD_MAJ}," /proc/mounts && [ $i -lt 30 ]; do
+		while [ $i -lt 30 ]; do
+			if [ -n "$_vdev" ]; then
+				grep -q "^$_vdev " /proc/mounts && break
+			elif [ "$SD_KIND" = sd ]; then
+				grep -q "^/dev/block/vold/public:${SD_MAJ}," /proc/mounts && break
+			fi
 			sleep 0.5; i=$((i + 1))
 		done
 	fi
-	_part=${SD}p1
 	_entry=$(find_mount_entry "$_part" /proc/mounts 1)
 	if [ -n "$_entry" ]; then
 		_mdir=${_entry% *}
@@ -184,9 +278,6 @@ mount_back() {
 	_pid1_fs=""
 	_p1=$(find_mount_entry "$_part" /proc/1/mounts 0)
 	[ -n "$_p1" ] && _pid1_fs=${_p1##* }
-	_mm=$(dev_maj_min "$_part" 2>/dev/null)
-	_vdev=""
-	[ -n "$_mm" ] && _vdev="/dev/block/vold/public:${_mm%%:*},${_mm##*:}"
 	mkdir -p $W/back
 	_srcs="$_part"
 	[ -n "$_vdev" ] && [ -b "$_vdev" ] && _srcs="$_part $_vdev"
@@ -215,17 +306,17 @@ unmount_back() {
 	BACK_MOUNTED=0
 }
 card_has_ubuntu() {
-	[ -b ${SD}p3 ] && head -c 1160 ${SD}p3 | tail -c 16 | grep -a -q GTS9W_ROOT
+	disk_has_ubuntu "$SD"
 }
 # Copy one file onto GTS9W_BACK and check it there.
 put() {
 	rm -f "$2.new"
 	cp "$1" "$2.new" && sync && [ "$(sha "$2.new")" = "$(sha "$1")" ] && mv "$2.new" "$2" || {
-		rm -f "$2.new"; fail "Could not write $(basename "$2") to the SD card"; }
+		rm -f "$2.new"; fail "Could not write $(basename "$2") to the $SD_DESC"; }
 }
 # Older cards (512 MiB GTS9W_BACK) also kept the Android images unpacked in
 # android/.  Remove only those files: on FAT that folder is the same as
-# Android's own "Android/" (data, media of apps on the card).
+# Android's own "Android/" (data, media of apps on the drive).
 drop_legacy() {
 	for f in boot.img init_boot.img vendor_boot.img dtbo.img SHA256SUMS info.txt; do
 		rm -f "$BACK_DIR/android/$f"
@@ -234,7 +325,7 @@ drop_legacy() {
 	return 0
 }
 # The calibration lives only in Android's /data/vendor (encrypted for a
-# recovery); Ubuntu's gts9wifi-import-backup installs it from the card.
+# recovery); Ubuntu's gts9wifi-import-backup installs it from GTS9W_BACK.
 copy_fingerprint() {
 	[ $MODE = android ] || return 0
 	[ -f $FP_SRC/calib.dat ] && [ -f $FP_SRC/egoptbds.dat ] || {
@@ -243,14 +334,14 @@ copy_fingerprint() {
 	for f in calib.dat egoptbds.dat; do put $FP_SRC/$f "$BACK_DIR/fingerprint/$f"; done
 	(cd $FP_SRC && sha256sum calib.dat egoptbds.dat) > $W/fp.sums
 	put $W/fp.sums "$BACK_DIR/fingerprint/SHA256SUMS"
-	ui "Fingerprint calibration copied to the SD card."
+	ui "Fingerprint calibration copied to the $SD_DESC."
 }
 
 rm -rf $W
 mkdir -p $W/pay $W/android
 ui "=============================================="
 ui " Ubuntu 26.04 - Galaxy Tab S9 (SM-X710 / SM-X716)"
-if [ $MODE = android ]; then ui " microSD installer (Magisk)"; else ui " microSD installer"; fi
+if [ $MODE = android ]; then ui " microSD / USB installer (Magisk)"; else ui " microSD / USB installer"; fi
 ui "=============================================="
 
 # ---- 1. checks ----------------------------------------------------------
@@ -293,13 +384,68 @@ case "$model" in
 	*) fail "Only SM-X710 (gts9wifi) and SM-X716 (gts9, experimental) are supported (device: $dev, vendor: $vdev)" ;;
 esac
 
-SD_NAME=$(find_sd_name) || fail "No microSD card found"
+_sd_cand=$(find_sd_name || true)
+_usb_cand=$(find_usb_name || true)
+case "$TARGET_PREF" in
+	"")
+		if [ -n "$_sd_cand" ] && [ -n "$_usb_cand" ]; then
+			_sd_u=0; _usb_u=0
+			disk_has_ubuntu "/dev/block/$_sd_cand" && _sd_u=1
+			disk_has_ubuntu "/dev/block/$_usb_cand" && _usb_u=1
+			if [ "$SKIP_SD_WRITE" = 1 ] && [ "$_usb_u" = 1 ] && [ "$_sd_u" = 0 ]; then
+				SD_NAME=$_usb_cand; SD_KIND=usb
+			elif [ "$SKIP_SD_WRITE" = 1 ] && [ "$_sd_u" = 1 ] && [ "$_usb_u" = 0 ]; then
+				SD_NAME=$_sd_cand; SD_KIND=sd
+			else
+				_sd_gb=$(( $(blockdev --getsz "/dev/block/$_sd_cand" 2>/dev/null || echo 0) / 1953125 ))
+				_usb_gb=$(( $(blockdev --getsz "/dev/block/$_usb_cand" 2>/dev/null || echo 0) / 1953125 ))
+				if ask "Both microSD ($_sd_cand, ${_sd_gb} GB) and USB drive ($_usb_cand, ${_usb_gb} GB) are connected." \
+					"Use the USB drive ($_usb_cand)?" \
+					"(NO: use the microSD card $_sd_cand.)"; then
+					SD_NAME=$_usb_cand; SD_KIND=usb
+				else
+					SD_NAME=$_sd_cand; SD_KIND=sd
+				fi
+			fi
+		elif [ -n "$_sd_cand" ]; then
+			SD_NAME=$_sd_cand; SD_KIND=sd
+		elif [ -n "$_usb_cand" ]; then
+			SD_NAME=$_usb_cand; SD_KIND=usb
+		else
+			fail "No microSD card or USB drive found"
+		fi
+		;;
+	sd|microsd)
+		[ -n "$_sd_cand" ] || fail "GTS9W_TARGET=$TARGET_PREF requested, but no microSD card found"
+		SD_NAME=$_sd_cand; SD_KIND=sd
+		;;
+	usb)
+		[ -n "$_usb_cand" ] || fail "GTS9W_TARGET=usb requested, but no external USB drive found"
+		SD_NAME=$_usb_cand; SD_KIND=usb
+		;;
+	*)
+		_req=${TARGET_PREF##*/}
+		if [ "$_req" = "$_sd_cand" ] && [ -n "$_sd_cand" ]; then
+			SD_NAME=$_req; SD_KIND=sd
+		elif is_usb_disk_name "$_req"; then
+			SD_NAME=$_req; SD_KIND=usb
+		else
+			fail "GTS9W_TARGET=$TARGET_PREF is not a supported microSD or external USB drive"
+		fi
+		;;
+esac
 SD=/dev/block/$SD_NAME
+if [ "$SD_KIND" = usb ]; then
+	SD_DESC="USB drive ($SD_NAME)"
+else
+	SD_DESC="microSD card ($SD_NAME)"
+fi
+ui "Target drive: $SD_DESC"
 _sd_mm=$(dev_maj_min "$SD" 2>/dev/null)
 [ -n "$_sd_mm" ] && SD_MAJ=${_sd_mm%%:*}
-# A card adopted as internal storage holds Android apps and data.
-grep -qs 'PARTNAME=android_expand' /sys/block/$SD_NAME/${SD_NAME}p*/uevent &&
-	fail "This SD card is used as Android internal storage; nothing was written"
+# A drive adopted as internal storage holds Android apps and data.
+grep -qs 'PARTNAME=android_expand' /sys/block/$SD_NAME/${SD_NAME}*/uevent &&
+	fail "This $SD_DESC is used as Android internal storage; nothing was written"
 for name in boot init_boot vendor_boot dtbo; do
 	part=$BB/$name
 	[ -e $part ] || fail "Missing partition: $part"
@@ -315,10 +461,10 @@ done
 keep=0
 erase_ok=0
 if [ $MODE = android ] && card_has_ubuntu; then
-	if ask "Ubuntu is already on this SD card." \
-		"ERASE the card and install Ubuntu again?" \
-		"(NO: keep the card; only install the Magisk module" \
-		" and refresh the Android backup on the card.)"; then
+	if ask "Ubuntu is already on this $SD_DESC." \
+		"ERASE the drive and install Ubuntu again?" \
+		"(NO: keep the drive; only install the Magisk module" \
+		" and refresh the Android backup on the drive.)"; then
 		erase_ok=1
 	else
 		keep=1
@@ -344,6 +490,9 @@ done
 for f in $files; do
 	[ "$(sha $W/pay/$f)" = "$(want $f $W/pay/SHA256SUMS)" ] || fail "sha256 mismatch: $f"
 done
+if [ -n "${GTS9W_RESTORE_SH:-}" ] && [ -r "${GTS9W_RESTORE_SH}" ]; then
+	cp "${GTS9W_RESTORE_SH}" "$W/pay/restore.sh" || fail "Could not stage updated restore.sh"
+fi
 # The boot images come compressed (mostly zero padding); unpack and check them.
 if [ $keep = 0 ]; then
 	for name in boot init_boot vendor_boot dtbo; do
@@ -358,7 +507,7 @@ raw_sha=$(want sd.img $W/pay/SHA256SUMS)
 # Sizes are compared in 512-byte sectors: Android's mksh does 32-bit
 # arithmetic, so byte counts above 2 GiB overflow in [ -ge ] and $(( )).
 card=$(blockdev --getsz $SD)
-[ "$card" -ge "$raw_sectors" ] || fail "SD card too small: $card sectors, at least $raw_sectors needed"
+[ "$card" -ge "$raw_sectors" ] || fail "$SD_DESC too small: $card sectors, at least $raw_sectors needed"
 ui "Package OK: $(cat $W/pay/version.txt)"
 
 # ---- 2. Android backup ----------------------------------------------------
@@ -378,11 +527,11 @@ take_set() {
 }
 
 # An Ubuntu set is already installed: the Android images can only come from
-# an earlier backup on this card (GTS9W_BACK/android-restore.zip, or older
+# an earlier backup on this drive (GTS9W_BACK/android-restore.zip, or older
 # layouts: GTS9W_BACK/android/, Ubuntu's own restore set).
 rescue_backup() {
 	mkdir -p $W/old $W/rescue/android
-	for p in $SD"p"*; do
+	for p in $(list_disk_parts "$SD"); do
 		[ -b "$p" ] || continue
 		_entry=$(find_mount_entry "$p" /proc/mounts 0)
 		if [ -n "$_entry" ]; then
@@ -435,7 +584,7 @@ ui ""
 ui "Backing up the Android boot images..."
 backup=none
 if is_ubuntu_set; then
-	ui "The partitions already hold an Ubuntu boot set; looking for an Android backup on the card."
+	ui "The partitions already hold an Ubuntu boot set; looking for an Android backup on the $SD_DESC."
 	if rescue_backup; then
 		backup=card
 	elif ask "NO Android backup found. If you continue, going back to" \
@@ -501,12 +650,12 @@ if [ $keep = 1 ]; then
 	unmount_back
 	ui ""
 	ui "=============================================="
-	ui " DONE. Ubuntu on the SD card was kept."
+	ui " DONE. Ubuntu on the $SD_DESC was kept."
 	if [ $no_boot_zip = 1 ]; then
-		ui " WARNING: this card has no ubuntu-boot.zip"
+		ui " WARNING: this drive has no ubuntu-boot.zip"
 		ui " (older install), so the module cannot switch"
 		ui " to Ubuntu. Install again and answer YES to"
-		ui " the first question to rebuild the card."
+		ui " the first question to rebuild the drive."
 	fi
 	ui ""
 	ui " >>> Android -> Ubuntu (after a reboot):"
@@ -519,58 +668,63 @@ if [ $keep = 1 ]; then
 fi
 
 # ---- 3. confirm ------------------------------------------------------------
-# (Already answered when the card held Ubuntu.)
+# (Already answered when the drive held Ubuntu.)
 if [ "$SKIP_SD_WRITE" = 1 ]; then
-	ask "Keep the already-verified Ubuntu microSD card," \
+	ask "Keep the already-verified Ubuntu $SD_DESC," \
 		"save android-restore.zip + ubuntu-boot.zip to GTS9W_BACK," \
-		"and write the Ubuntu boot images? (Card will NOT be erased.)" \
+		"and write the Ubuntu boot images? (Drive will NOT be erased.)" \
 		"Continue?" || fail "Cancelled; nothing was written"
 else
 	[ $erase_ok = 1 ] ||
-	ask "WARNING: EVERYTHING on the microSD card" \
+	ask "WARNING: EVERYTHING on the $SD_DESC" \
 		"($((card / 1953125)) GB) will be ERASED and Ubuntu installed." \
 		"Android and the internal storage are not changed." \
 		"Continue?" || fail "Cancelled; nothing was written"
 fi
 
-# ---- 4. microSD ------------------------------------------------------------
+# ---- 4. target drive -------------------------------------------------------
+_p1=$(part_path "$SD" 1)
+_p2=$(part_path "$SD" 2)
+_p3=$(part_path "$SD" 3)
 if [ "$SKIP_SD_WRITE" = 1 ]; then
-	[ -b ${SD}p1 ] && [ -b ${SD}p2 ] && [ -b ${SD}p3 ] ||
-		fail "Expected Ubuntu SD partitions (${SD}p1..p3) not found; boot partitions NOT changed"
-	ui "SD card OK (using already-verified partitions)."
+	[ -b "$_p1" ] && [ -b "$_p2" ] && [ -b "$_p3" ] ||
+		fail "Expected Ubuntu partitions ($_p1..$_p3) not found; boot partitions NOT changed"
+	ui "$SD_DESC OK (using already-verified partitions)."
 else
 	release_sd
 	ui ""
-	ui "Writing Ubuntu to the SD card (a few minutes)..."
+	ui "Writing Ubuntu to the $SD_DESC (a few minutes)..."
 	{ $TOOL unzstd $W/pay/sd.img.zst $SD; echo "rc $?"; } | while read pct rc; do
 		if [ "$pct" = rc ]; then echo $rc > $W/unzstd.rc; else ui "  %$pct"; fi
 	done
-	[ "$(cat $W/unzstd.rc 2>/dev/null)" = 0 ] || fail "Writing the SD card failed; boot partitions NOT changed"
+	[ "$(cat $W/unzstd.rc 2>/dev/null)" = 0 ] || fail "Writing the $SD_DESC failed; boot partitions NOT changed"
 	rm -f $W/pay/sd.img.zst
 	sync
 	ui "Reading back to verify..."
 	if [ "$(head -c $raw_size $SD | sha256sum | cut -d' ' -f1)" != "$raw_sha" ]; then
-		if grep -q "^${SD}p1 " /proc/mounts; then
-			fail "SD card read-back failed (recovery auto-mounted ${SD}p1 rw after write); boot partitions NOT changed"
+		if grep -q "^${_p1} " /proc/mounts; then
+			fail "$SD_DESC read-back failed (recovery auto-mounted $_p1 rw after write); boot partitions NOT changed"
 		fi
-		fail "SD card read-back failed; boot partitions NOT changed"
+		fail "$SD_DESC read-back failed; boot partitions NOT changed"
 	fi
 	# New partition table.  In Android, ueventd (re)creates the partition nodes
 	# only after vold has looked at the new disk, which took longer than 10 s on
 	# the tablet: wait up to 60 s, then make missing nodes from sysfs.
 	blockdev --rereadpt $SD
 	i=0
-	while [ ! -b ${SD}p3 ] && [ $i -lt 120 ]; do sleep 0.5; i=$((i + 1)); done
+	while [ ! -b "$_p3" ] && [ $i -lt 120 ]; do sleep 0.5; i=$((i + 1)); done
 	for n in 1 2 3; do
-		[ -b ${SD}p$n ] && continue
-		d=$(cat /sys/block/$SD_NAME/${SD_NAME}p$n/dev 2>/dev/null) || continue
-		mknod ${SD}p$n b ${d%%:*} ${d##*:}
+		_pn=$(part_path "$SD" "$n")
+		[ -b "$_pn" ] && continue
+		_spn=$(part_path "$SD_NAME" "$n")
+		d=$(cat /sys/block/$SD_NAME/$_spn/dev 2>/dev/null) || continue
+		mknod "$_pn" b ${d%%:*} ${d##*:}
 	done
-	[ -b ${SD}p1 ] && [ -b ${SD}p3 ] || fail "SD partitions did not appear; boot partitions NOT changed"
-	ui "SD card OK."
+	[ -b "$_p1" ] && [ -b "$_p3" ] || fail "Partitions on $SD_DESC did not appear; boot partitions NOT changed"
+	ui "$SD_DESC OK."
 fi
 
-# ---- 5. switch zips onto the card -----------------------------------------
+# ---- 5. switch zips onto the drive -----------------------------------------
 mkdir -p $W/ubuntu
 for name in boot init_boot vendor_boot dtbo; do
 	ln -s $W/pay/$name.img $W/ubuntu/$name.img
@@ -578,7 +732,7 @@ done
 grep -E ' (boot|init_boot|vendor_boot|dtbo)\.img$' $W/pay/SHA256SUMS > $W/ubuntu/SHA256SUMS
 {
 	echo "Ubuntu boot images, gts9wifi port $(cat $W/pay/version.txt)."
-	echo "They boot the Ubuntu microSD this zip was made with (root=LABEL=GTS9W_ROOT)."
+	echo "They boot the Ubuntu microSD / USB drive this zip was made with (root=LABEL=GTS9W_ROOT)."
 } > $W/ubuntu/info.txt
 make_switch_zip $W/ubuntu-boot.zip ubuntu $W/ubuntu
 ui "ubuntu-boot.zip created and verified."
@@ -589,7 +743,7 @@ rm -f $W/ubuntu-boot.zip
 [ $backup != none ] && put $W/android-restore.zip "$BACK_DIR/android-restore.zip"
 copy_fingerprint
 unmount_back
-ui "Switch zips written to the SD card (GTS9W_BACK)."
+ui "Switch zips written to the $SD_DESC (GTS9W_BACK)."
 
 # ---- 6. Ubuntu boot images ---------------------------------------------------
 ui ""
@@ -612,6 +766,10 @@ ui ""
 ui "=============================================="
 ui " DONE. Reboot: Ubuntu will start."
 ui " User: ubuntu   Password: ubuntu"
+if [ "$SD_KIND" = usb ]; then
+	ui " Keep the USB drive plugged in while booting"
+	ui " and using Ubuntu."
+fi
 ui ""
 if [ $MODE = android ]; then
 	ui " >>> Android -> Ubuntu, every time:"
@@ -623,13 +781,13 @@ else
 	ui "     zip once from the Magisk app, then press the"
 	ui "     module's RUN (action) button. This also"
 	ui "     brings the fingerprint calibration over"
-	ui "     (keep the card in)."
+	ui "     (keep the drive connected)."
 fi
 ui " >>> Ubuntu -> Android: 'Switch to Android' in"
 ui "     the dock."
 ui ""
 ui " Emergencies or no root: flash in recovery (TWRP)"
-ui " from the SD card's GTS9W_BACK partition:"
+ui " from GTS9W_BACK on your Ubuntu drive:"
 [ $backup != none ] && ui "   android-restore.zip  -> Android"
 ui "   ubuntu-boot.zip      -> Ubuntu"
 [ $backup = none ] && ui " WARNING: no Android backup was taken."

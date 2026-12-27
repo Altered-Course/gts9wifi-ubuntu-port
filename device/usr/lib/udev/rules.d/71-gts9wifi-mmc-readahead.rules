@@ -1,4 +1,8 @@
-# Tune microSD (SDR104) for interactive desktop responsiveness:
+# Tune microSD (SDR104) and external USB drives for interactive desktop responsiveness:
 # - bfq (low_latency=1 by default) prevents background writes from stalling UI reads
 # - 256 KiB sequential read-ahead speeds up app and shared-library loading
+# - Keep USB mass-storage devices out of runtime autosuspend so a USB-booted rootfs
+#   never disconnects on idle.
 ACTION=="add|change", KERNEL=="mmcblk[0-9]", ATTR{queue/scheduler}="bfq", ATTR{queue/read_ahead_kb}="256"
+ACTION=="add|change", SUBSYSTEM=="block", KERNEL=="sd[a-z]|sd[a-z][a-z]", ENV{ID_BUS}=="usb", ATTR{queue/scheduler}="bfq", ATTR{queue/read_ahead_kb}="256"
+ACTION=="add|change", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_interface", ATTR{bInterfaceClass}=="08", TEST=="../power/control", ATTR{../power/control}="on"

@@ -83,6 +83,22 @@ class TestApplyDeviceUpdates(unittest.TestCase):
 
             udev = (root / "usr/lib/udev/rules.d/71-gts9wifi-mmc-readahead.rules").read_text(encoding="utf-8")
             self.assertIn('ATTR{queue/scheduler}="bfq"', udev)
+            self.assertIn('ENV{ID_BUS}=="usb"', udev)
+            self.assertIn('ATTR{bInterfaceClass}=="08"', udev)
+
+            hide = (root / "usr/lib/udev/rules.d/90-gts9wifi-hide-android.rules").read_text(encoding="utf-8")
+            self.assertIn('KERNELS=="*ufshc*"', hide)
+            self.assertNotIn('KERNEL=="sd[a-f]*"', hide)
+
+            gadget = root / "usr/libexec/gts9wifi-usb-gadget"
+            self.assertTrue(gadget.is_file())
+            self.assertEqual(stat.S_IMODE(gadget.stat().st_mode), 0o755)
+            self.assertIn("is_usb_root", gadget.read_text(encoding="utf-8"))
+
+            u2a = root / "usr/local/sbin/ubuntu-to-android"
+            self.assertTrue(u2a.is_file())
+            self.assertEqual(stat.S_IMODE(u2a.stat().st_mode), 0o755)
+            self.assertIn("is_internal_ufs_part", u2a.read_text(encoding="utf-8"))
 
             ff = (root / "etc/firefox/policies/policies.json").read_text(encoding="utf-8")
             self.assertIn("browser.cache.disk.enable", ff)

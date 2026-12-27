@@ -263,6 +263,25 @@ def check_storage(probe: SystemProbe) -> list[CheckResult]:
         "" if has_back else "Needed for android-restore.zip and one-tap Switch to Android",
     ))
 
+    root_disk = None
+    if "/" in mounts:
+        m_usb = re.match(r"^/dev/(sd[a-z]+)\d+$", mounts["/"][0])
+        if m_usb:
+            root_disk = m_usb.group(1)
+    if root_disk:
+        sched = probe.read_text(f"/sys/block/{root_disk}/queue/scheduler")
+        if sched:
+            m = re.search(r"\[([^\]]+)\]", sched)
+            cur = m.group(1) if m else sched
+            tuned = cur in ("bfq", "kyber")
+            res.append(CheckResult(
+                "storage",
+                "USB root I/O scheduler",
+                PASS if tuned else WARN,
+                f"{root_disk}={cur}",
+                "" if tuned else "Expected bfq from 71-gts9wifi-mmc-readahead.rules",
+            ))
+
     mmc_scheds = []
     for blk in sorted(probe.list_dir("/sys/block")):
         if not re.match(r"^mmcblk\d+$", blk):

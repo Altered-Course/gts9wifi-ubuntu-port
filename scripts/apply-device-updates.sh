@@ -8,12 +8,15 @@
 #   - /etc/apt/preferences.d/gts9wifi-sensors (pins hexagonrpcd + iio-sensor-proxy)
 #   - /usr/libexec/gts9wifi-power-profile (UPower PowerProfiles, performance mode, compositor nice)
 #   - /usr/lib/systemd/user/org.gnome.Shell@.service.d/10-gts9wifi-120hz.conf (GNOME 50 120 Hz pacing)
-#   - /usr/lib/udev/rules.d/71-gts9wifi-mmc-readahead.rules (bfq scheduler + 256 KiB readahead)
-#   - /etc/firefox/policies/policies.json (RAM cache + 60s sessionstore on microSD)
-#   - /etc/systemd/journald.conf.d/20-gts9wifi-sdcard.conf (30m journal sync)
+#   - /usr/lib/udev/rules.d/71-gts9wifi-mmc-readahead.rules (bfq + 256 KiB readahead for SD & USB, no USB storage autosuspend)
+#   - /usr/lib/udev/rules.d/90-gts9wifi-hide-android.rules (match internal UFS by ufshc, never hide USB drives)
+#   - /usr/libexec/gts9wifi-usb-gadget (skip peripheral gadget & autosuspend when booted from USB)
+#   - /usr/local/sbin/ubuntu-to-android (ufshc-safe boot partition check for USB-booted Ubuntu)
+#   - /etc/firefox/policies/policies.json (RAM cache + 60s sessionstore)
+#   - /etc/systemd/journald.conf.d/20-gts9wifi-sdcard.conf (5m journal sync + rate limit)
 #   - GNOME 50/51-ready backend lookup in gnome-gts9wifi & fingerprint overlay
 #   - OLED grayscale font antialiasing & fixed dock favorites gschema overrides
-#   - /etc/fstab microSD rootfs mount options (lazytime,commit=60) + fstrim.timer
+#   - /etc/fstab rootfs mount options (noatime,lazytime; default 5s commit) + fstrim.timer
 #
 # Usage:
 #   # On the tablet:
@@ -37,7 +40,7 @@ target_root="/"
 force=0
 
 usage() {
-	sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'
+	sed -n '2,33p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 while [ $# -gt 0 ]; do
@@ -57,8 +60,10 @@ FILES=(
 	"0644|device/etc/apt/preferences.d/gts9wifi-sensors|/etc/apt/preferences.d/gts9wifi-sensors"
 	"0644|device/etc/environment.d/61-gts9wifi-gsk.conf|/etc/environment.d/61-gts9wifi-gsk.conf"
 	"0755|device/usr/libexec/gts9wifi-power-profile|/usr/libexec/gts9wifi-power-profile"
+	"0755|device/usr/libexec/gts9wifi-usb-gadget|/usr/libexec/gts9wifi-usb-gadget"
 	"0644|device/usr/lib/systemd/user/org.gnome.Shell@.service.d/10-gts9wifi-120hz.conf|/usr/lib/systemd/user/org.gnome.Shell@.service.d/10-gts9wifi-120hz.conf"
 	"0644|device/usr/lib/udev/rules.d/71-gts9wifi-mmc-readahead.rules|/usr/lib/udev/rules.d/71-gts9wifi-mmc-readahead.rules"
+	"0644|device/usr/lib/udev/rules.d/90-gts9wifi-hide-android.rules|/usr/lib/udev/rules.d/90-gts9wifi-hide-android.rules"
 	"0644|device/etc/firefox/policies/policies.json|/etc/firefox/policies/policies.json"
 	"0644|device/etc/systemd/journald.conf.d/20-gts9wifi-sdcard.conf|/etc/systemd/journald.conf.d/20-gts9wifi-sdcard.conf"
 	"0644|device/usr/share/gnome-shell/extensions/gnome-gts9wifi@tabs9linux/oskFocus.js|/usr/share/gnome-shell/extensions/gnome-gts9wifi@tabs9linux/oskFocus.js"
@@ -66,6 +71,7 @@ FILES=(
 	"0644|device/usr/share/gnome-shell/extensions/gts9wifi-fingerprint-overlay@tabs9linux/extension.js|/usr/share/gnome-shell/extensions/gts9wifi-fingerprint-overlay@tabs9linux/extension.js"
 	"0644|device/usr/share/glib-2.0/schemas/98-gts9wifi-device.gschema.override|/usr/share/glib-2.0/schemas/98-gts9wifi-device.gschema.override"
 	"0644|dualboot/99-gts9wifi-android.gschema.override|/usr/share/glib-2.0/schemas/99-gts9wifi-android.gschema.override"
+	"0755|dualboot/ubuntu-to-android|/usr/local/sbin/ubuntu-to-android"
 )
 
 # Updated only when already present on the target (e.g. GalaxyDeck installs).

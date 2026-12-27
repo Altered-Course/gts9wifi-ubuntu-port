@@ -65,16 +65,29 @@ if [[ -z "$BASE" ]] && set_ok "$LOCAL"; then
     BASE="$LOCAL"; echo "Images: $LOCAL"
 fi
 [[ -n "$BASE" ]] || {
-    echo "No Android backup of this tablet on the SD card (GTS9W_BACK/android-restore.zip)."
+    echo "No Android backup of this tablet on the Ubuntu drive (GTS9W_BACK/android-restore.zip)."
     echo "Back to Android: flash android-restore.zip in recovery, or fastboot from a PC."
     exit 1; }
+
+is_internal_ufs_part() {
+    local real disk sys
+    real=$(readlink -f "$1")
+    [[ "$real" == /dev/sd[a-z]*[0-9] ]] || return 1
+    disk=$(basename "$real" | sed -E 's/[0-9]+$//')
+    if [[ -e "/sys/block/$disk" ]]; then
+        sys=$(readlink -f "/sys/block/$disk" 2>/dev/null || true)
+        [[ "$sys" == *ufshc* && "$sys" != */usb* ]] && return 0
+        return 1
+    fi
+    [[ "$real" == /dev/sd[a-f][0-9]* ]]
+}
 
 for name in boot init_boot vendor_boot dtbo; do
     img="$BASE/$name.img"
     dev="$PARTS/$name"
     [[ -f "$img" ]] || { echo "Missing image: $img"; exit 1; }
     [[ -b "$dev" ]] || { echo "Partition not found: $dev"; exit 1; }
-    [[ "$(readlink -f "$dev")" == /dev/sd[a-f][0-9]* ]] || {
+    is_internal_ufs_part "$dev" || {
         echo "Unexpected target: $dev -> $(readlink -f "$dev")"; exit 1; }
     [[ "$(stat -c %s "$img")" -eq "${EXPECTED[$name]}" ]] || { echo "Wrong image size: $img"; exit 1; }
     [[ "$(blockdev --getsize64 "$dev")" -eq "${EXPECTED[$name]}" ]] || { echo "Wrong partition size: $dev"; exit 1; }

@@ -31,11 +31,11 @@ pre { white-space: pre-wrap; font-size: 13px; color: var(--muted); }
 </head>
 <body>
 <main>
-  <h1>Ubuntu on the microSD</h1>
+  <h1>Ubuntu on microSD / USB</h1>
   <p class="sub">Galaxy Tab S9 (SM-X710 Wi-Fi / SM-X716 5G experimental)</p>
   <div class="card" id="status"><div class="row"><span>Status</span><span>reading…</span></div></div>
   <button class="primary" id="ubuntu">Switch to Ubuntu</button>
-  <button id="backup">Refresh Android backup on the card</button>
+  <button id="backup">Refresh Android backup on the drive</button>
   <pre id="log"></pre>
 </main>
 <script>
@@ -49,9 +49,10 @@ function exec(cmd) {
     ksu.exec(cmd, '{}', cb);
   });
 }
-const LABELS = { card: 'microSD', partitions: 'Boot partitions', ubuntu: 'Ubuntu boot set', android: 'Android backup',
+const LABELS = { card: 'Ubuntu drive', media: 'Storage bus', partitions: 'Boot partitions', ubuntu: 'Ubuntu boot set', android: 'Android backup',
   android_build: 'Backed-up Android', fingerprint: 'Fingerprint calibration', last_check: 'Last boot check' };
-const CARD = { gts9wifi: 'gts9wifi Ubuntu card', none: 'no card', other: 'not a gts9wifi Ubuntu card' };
+const CARD = { gts9wifi: 'gts9wifi Ubuntu drive', none: 'no microSD or USB drive', other: 'not a gts9wifi Ubuntu drive' };
+const MEDIA = { sd: 'microSD', usb: 'USB drive' };
 function row(k, v) {
   const d = document.createElement('div'); d.className = 'row';
   const a = document.createElement('span'); a.textContent = LABELS[k] || k;
@@ -64,7 +65,10 @@ async function refresh() {
   const kv = {};
   r.stdout.split('\n').forEach(l => { const i = l.indexOf('='); if (i > 0) kv[l.slice(0, i)] = l.slice(i + 1); });
   if (r.errno || !kv.card) { box.append(row('Status', r.stderr || 'unknown')); }
-  for (const [k, v] of Object.entries(kv)) box.append(row(k, k === 'card' ? (CARD[v] || v) : v));
+  for (const [k, v] of Object.entries(kv)) {
+    const val = k === 'card' ? (CARD[v] || v) : (k === 'media' ? (MEDIA[v] || v) : v);
+    box.append(row(k, val));
+  }
   document.getElementById('ubuntu').disabled = !(kv.card === 'gts9wifi' && kv.ubuntu);
 }
 async function run(cmd, button) {

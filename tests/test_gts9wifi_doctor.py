@@ -262,6 +262,26 @@ class TestGts9wifiDoctor(unittest.TestCase):
         self.assertEqual(by_name["microSD I/O scheduler"].status, doctor.WARN)
         self.assertIn("mq-deadline", by_name["microSD I/O scheduler"].detail)
 
+    def test_usb_root_storage_scheduler_check(self):
+        probe = healthy_probe()
+        probe.files["/proc/mounts"] = (
+            probe.files["/proc/mounts"]
+            .replace("/dev/mmcblk1p3 / ", "/dev/sdg3 / ")
+            .replace("/dev/mmcblk1p2 /boot ", "/dev/sdg2 /boot ")
+        )
+        probe.dirs["/sys/block"] = ["sdg", "zram0"]
+        probe.files["/sys/block/sdg/queue/scheduler"] = "mq-deadline kyber [bfq] none"
+
+        results = doctor.run_checks(probe, sections=["storage"])
+        by_name = {r.name: r for r in results}
+        self.assertEqual(by_name["USB root I/O scheduler"].status, doctor.PASS)
+        self.assertIn("sdg=bfq", by_name["USB root I/O scheduler"].detail)
+
+        probe.files["/sys/block/sdg/queue/scheduler"] = "[mq-deadline] kyber bfq none"
+        results2 = doctor.run_checks(probe, sections=["storage"])
+        by_name2 = {r.name: r for r in results2}
+        self.assertEqual(by_name2["USB root I/O scheduler"].status, doctor.WARN)
+
 
 if __name__ == "__main__":
     unittest.main()

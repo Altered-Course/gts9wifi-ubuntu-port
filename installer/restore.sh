@@ -24,20 +24,67 @@ W=/tmp/gts9w-restore
 TOOL=${GTS9W_TOOL:?started by update-binary}
 SET=${GTS9W_SET:-android}
 BB=/dev/block/by-name
-SD=""
-for _d in /sys/block/mmcblk[0-9] /sys/block/mmcblk[0-9][0-9]; do
-	[ -f "$_d/device/type" ] || continue
-	if [ "$(cat "$_d/device/type" 2>/dev/null)" = SD ]; then
-		_name=${_d##*/}
-		[ -b "/dev/block/$_name" ] && { SD="/dev/block/$_name"; break; }
-	fi
-done
-if [ -z "$SD" ]; then
-	for _cand in /dev/block/mmcblk1 /dev/block/mmcblk0; do
-		[ -b "$_cand" ] && { SD="$_cand"; break; }
+
+part_path() {
+	case "$1" in
+		*[0-9]) echo "${1}p${2}" ;;
+		*)      echo "${1}${2}" ;;
+	esac
+}
+
+is_usb_disk_name() {
+	_n=$1
+	case "$_n" in
+		sd[a-z]|sd[a-z][a-z]) ;;
+		*) return 1 ;;
+	esac
+	[ -b "/dev/block/$_n" ] || return 1
+	[ -d "/sys/block/$_n" ] || return 1
+	_sz=$(cat "/sys/block/$_n/size" 2>/dev/null || echo 0)
+	[ "${_sz:-0}" -gt 0 ] 2>/dev/null || return 1
+	_real=$(readlink -f "/sys/block/$_n" 2>/dev/null || true)
+	case "$_real" in
+		*ufshc*|*/ufs/*) return 1 ;;
+		*/usb*) ;;
+		*) return 1 ;;
+	esac
+	for _bn in boot init_boot vendor_boot dtbo super userdata; do
+		[ -e "$BB/$_bn" ] || continue
+		case "$(readlink -f "$BB/$_bn" 2>/dev/null)" in
+			/dev/block/${_n}[0-9]*) return 1 ;;
+		esac
 	done
-fi
-[ -n "$SD" ] || SD=/dev/block/mmcblk1
+	return 0
+}
+
+find_ubuntu_root() {
+	_cands=""
+	for _d in /sys/block/mmcblk[0-9] /sys/block/mmcblk[0-9][0-9]; do
+		[ -f "$_d/device/type" ] || continue
+		if [ "$(cat "$_d/device/type" 2>/dev/null)" = SD ]; then
+			_name=${_d##*/}
+			[ -b "/dev/block/$_name" ] && _cands="$_cands /dev/block/$_name"
+		fi
+	done
+	for _d in /sys/block/sd[a-z] /sys/block/sd[a-z][a-z]; do
+		[ -d "$_d" ] || continue
+		_name=${_d##*/}
+		is_usb_disk_name "$_name" && _cands="$_cands /dev/block/$_name"
+	done
+	if [ -z "$_cands" ]; then
+		for _cand in /dev/block/mmcblk1 /dev/block/mmcblk0; do
+			[ -b "$_cand" ] && _cands="$_cands $_cand"
+		done
+	fi
+	for _disk in $_cands; do
+		_p3=$(part_path "$_disk" 3)
+		if [ -b "$_p3" ] && head -c 1160 "$_p3" 2>/dev/null | tail -c 16 | grep -a -q GTS9W_ROOT; then
+			echo "$_p3"
+			return 0
+		fi
+	done
+	return 1
+}
 
 ui() { printf 'ui_print %s\nui_print\n' "$*" >> /proc/self/fd/$OUTFD; }
 fail() {
@@ -95,13 +142,15 @@ case "$model" in
 	*) fail "Only SM-X710 (gts9wifi) and SM-X716 (gts9, experimental) are supported (device: $dev, vendor: $vdev)" ;;
 esac
 
-# The Ubuntu boot images mount their root by label from the microSD: without
-# that card in the slot the tablet would not boot (and the way back,
-# android-restore.zip, is on the same card).  The ext4 label sits at byte
+# The Ubuntu boot images mount their root by label from microSD or USB:
+# without that drive connected the tablet would not boot (and the way back,
+# android-restore.zip, is on the same drive).  The ext4 label sits at byte
 # 1144 of the filesystem (superblock at 1024, s_volume_name at +120).
 if [ $SET = ubuntu ]; then
-	[ -b ${SD}p3 ] && head -c 1160 ${SD}p3 | tail -c 16 | grep -a -q GTS9W_ROOT ||
-		fail "No Ubuntu microSD (GTS9W_ROOT) in the slot; nothing was written"
+	_root_part=$(find_ubuntu_root || true)
+	[ -n "$_root_part" ] ||
+		fail "No Ubuntu microSD or USB drive (GTS9W_ROOT) connected; nothing was written"
+	ui "Found Ubuntu root: $_root_part"
 fi
 
 for f in SHA256SUMS info.txt boot.img init_boot.img vendor_boot.img dtbo.img; do
@@ -124,7 +173,7 @@ ui "Images OK."
 ui ""
 ui "The $os boot images will be written"
 ui "(boot, init_boot, vendor_boot, dtbo)."
-ui "Android data and the microSD are not changed. Continue?"
+ui "Android data and your Ubuntu drive are not changed. Continue?"
 ui "  Volume Up   = YES"
 ui "  Volume Down = NO   (no answer in 60 s: NO)"
 $TOOL keys 60 || fail "Cancelled; nothing was written"

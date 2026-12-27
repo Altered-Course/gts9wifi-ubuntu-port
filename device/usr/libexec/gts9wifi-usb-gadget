@@ -1,0 +1,96 @@
+#!/bin/sh
+# Configure the USB ECM (cdc_ether) debug gadget and 172.16.42.1/24 address,
+# unless Ubuntu's root filesystem is hosted on a USB drive on the same USB-C
+# controller (a600000.usb).  Binding the peripheral gadget while booted from
+# USB would conflict with USB host mode and stall boot waiting for usb0.
+set -u
+
+is_usb_root() {
+    _src=$(findmnt -no SOURCE / 2>/dev/null || true)
+    case "$_src" in
+        /dev/*) ;;
+        *) return 1 ;;
+    esac
+    _disk=$(lsblk -no PKNAME "$_src" 2>/dev/null | head -1)
+    if [ -z "$_disk" ]; then
+        _base=${_src##*/}
+        _disk=$(echo "$_base" | sed -E 's/p?[0-9]+$//')
+    fi
+    [ -n "$_disk" ] || return 1
+    _real=$(readlink -f "/sys/block/$_disk" 2>/dev/null || true)
+    case "$_real" in
+        */usb*)
+            USB_ROOT_SRC=$_src
+            USB_ROOT_SYS=$_real
+            return 0
+            ;;
+    esac
+    return 1
+}
+
+disable_usb_root_autosuspend() {
+    # Keep the USB controller, PHY, and the root USB device awake so runtime
+    # suspend can never drop the root filesystem.
+    for _ctrl in \
+        /sys/devices/platform/soc@0/a600000.usb/power/control \
+        /sys/devices/platform/soc@0/88e8000.phy/power/control; do
+        [ -w "$_ctrl" ] && echo on > "$_ctrl" 2>/dev/null || true
+    done
+    _p=${USB_ROOT_SYS:-}
+    while [ -n "$_p" ] && [ "$_p" != "/" ] && [ "$_p" != "/sys" ]; do
+        if [ -f "$_p/idVendor" ] && [ -w "$_p/power/control" ]; then
+            echo on > "$_p/power/control" 2>/dev/null || true
+        fi
+        _p=${_p%/*}
+    done
+}
+
+USB_ROOT_SRC=""
+USB_ROOT_SYS=""
+if is_usb_root; then
+    disable_usb_root_autosuspend
+    echo "gts9wifi-usb-gadget: root is on USB ($USB_ROOT_SRC); skipping peripheral gadget and disabling USB root autosuspend"
+    exit 0
+fi
+
+G=/sys/kernel/config/usb_gadget/g1
+
+modprobe configfs 2>/dev/null
+modprobe libcomposite 2>/dev/null
+modprobe usb_f_ecm 2>/dev/null
+
+[ -d /sys/kernel/config/usb_gadget ] || mount -t configfs configfs /sys/kernel/config 2>/dev/null
+[ -d /sys/kernel/config/usb_gadget ] || exit 0
+
+if [ ! -d "$G" ]; then
+    mkdir -p "$G/strings/0x409" "$G/configs/b.1/strings/0x409" || exit 0
+    echo "ubuntu-gts9wifi" > "$G/strings/0x409/serialnumber" 2>/dev/null
+fi
+
+# Unlink the UDC so the configuration can be mutated safely.
+U=$(cat "$G/UDC" 2>/dev/null)
+[ -n "$U" ] && echo "" > "$G/UDC" 2>/dev/null
+
+# Drop any RNDIS function left by the initramfs.
+if [ -L "$G/configs/b.1/rndis.usb0" ]; then
+    rm -f "$G/configs/b.1/rndis.usb0"
+fi
+if [ -d "$G/functions/rndis.usb0" ]; then
+    rmdir "$G/functions/rndis.usb0" 2>/dev/null
+fi
+
+# Ensure the ECM function exists and is linked.
+[ -d "$G/functions/ecm.usb0" ] || mkdir "$G/functions/ecm.usb0" 2>/dev/null
+ln -sf "$G/functions/ecm.usb0" "$G/configs/b.1/" 2>/dev/null
+
+UDC=$(ls /sys/class/udc 2>/dev/null | head -1)
+[ -n "$UDC" ] && echo "$UDC" > "$G/UDC" 2>/dev/null
+
+i=0
+while [ $i -lt 30 ] && ! ip link show usb0 >/dev/null 2>&1; do
+    sleep 1
+    i=$((i + 1))
+done
+ip link set usb0 up 2>/dev/null
+ip addr replace 172.16.42.1/24 dev usb0 2>/dev/null || true
+exit 0

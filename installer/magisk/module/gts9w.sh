@@ -32,8 +32,8 @@ size_of() {
 	esac
 }
 
-# Locate the microSD block device dynamically (mmcblk0 on some Samsung stock
-# kernels, mmcblk1 on mainline/LineageOS/recovery; never internal UFS sd*).
+# Locate microSD and external USB mass-storage disks dynamically
+# (never internal UFS sd*).
 find_sd_name() {
 	for _d in /sys/block/mmcblk[0-9] /sys/block/mmcblk[0-9][0-9]; do
 		[ -f "$_d/device/type" ] || continue
@@ -45,27 +45,87 @@ find_sd_name() {
 	return 1
 }
 
-find_sd_part() {
-	_sd=$(find_sd_name) || return 1
-	_label=$1
-	for _p in /dev/block/${_sd}p[0-9]*; do
-		[ -b "$_p" ] || continue
-		if blkid "$_p" 2>/dev/null | grep -Eq "^$_p:.*(LABEL|LABEL_FATBOOT)=\"$_label\""; then
-			echo "$_p"
-			return 0
+is_usb_disk_name() {
+	_n=$1
+	case "$_n" in
+		sd[a-z]|sd[a-z][a-z]) ;;
+		*) return 1 ;;
+	esac
+	[ -b "/dev/block/$_n" ] || return 1
+	[ -d "/sys/block/$_n" ] || return 1
+	_sz=$(cat "/sys/block/$_n/size" 2>/dev/null || echo 0)
+	[ "${_sz:-0}" -gt 0 ] 2>/dev/null || return 1
+	_real=$(readlink -f "/sys/block/$_n" 2>/dev/null || true)
+	case "$_real" in
+		*ufshc*|*/ufs/*) return 1 ;;
+		*/usb*) ;;
+		*) return 1 ;;
+	esac
+	for _bn in boot init_boot vendor_boot dtbo super userdata; do
+		[ -e "$BB/$_bn" ] || continue
+		case "$(readlink -f "$BB/$_bn" 2>/dev/null)" in
+			/dev/block/${_n}[0-9]*) return 1 ;;
+		esac
+	done
+	return 0
+}
+
+list_removable_disks() {
+	for _d in /sys/block/mmcblk[0-9] /sys/block/mmcblk[0-9][0-9]; do
+		[ -f "$_d/device/type" ] || continue
+		if [ "$(cat "$_d/device/type" 2>/dev/null)" = SD ]; then
+			_name=${_d##*/}
+			[ -b "/dev/block/$_name" ] && echo "$_name"
 		fi
 	done
+	for _d in /sys/block/sd[a-z] /sys/block/sd[a-z][a-z]; do
+		[ -d "$_d" ] || continue
+		_name=${_d##*/}
+		is_usb_disk_name "$_name" && echo "$_name"
+	done
+}
+
+list_disk_parts() {
+	case "$1" in
+		*[0-9])
+			for _p in /dev/block/${1}p[0-9]*; do [ -b "$_p" ] && echo "$_p"; done
+			;;
+		*)
+			for _p in /dev/block/${1}[0-9]*; do [ -b "$_p" ] && echo "$_p"; done
+			;;
+	esac
+}
+
+find_sd_part() {
+	_label=$1
+	_disks=$(list_removable_disks)
+	[ -n "$_disks" ] || return 1
+	for _disk in $_disks; do
+		for _p in $(list_disk_parts "$_disk"); do
+			if blkid "$_p" 2>/dev/null | grep -Eq "^$_p:.*(LABEL|LABEL_FATBOOT)=\"$_label\""; then
+				echo "$_p"
+				return 0
+			fi
+		done
+	done
 	# Fallback if Android toybox blkid omits the label on a mounted FAT32 volume.
-	for _p in /dev/block/${_sd}p[0-9]*; do
-		[ -b "$_p" ] || continue
-		case "$_label" in
-			GTS9W_BACK)
-				if head -c 87 "$_p" 2>/dev/null | tail -c 16 | grep -a -q '^GTS9W_BACK *FAT32'; then
-					echo "$_p"
-					return 0
-				fi
-				;;
-		esac
+	for _disk in $_disks; do
+		for _p in $(list_disk_parts "$_disk"); do
+			case "$_label" in
+				GTS9W_BACK)
+					if head -c 87 "$_p" 2>/dev/null | tail -c 16 | grep -a -q '^GTS9W_BACK *FAT32'; then
+						echo "$_p"
+						return 0
+					fi
+					;;
+				GTS9W_ROOT)
+					if head -c 1160 "$_p" 2>/dev/null | tail -c 16 | grep -a -q 'GTS9W_ROOT'; then
+						echo "$_p"
+						return 0
+					fi
+					;;
+			esac
+		done
 	done
 	return 1
 }
@@ -111,15 +171,18 @@ find_mount_entry() {
 	return 1
 }
 
-# Samsung stock ROM mounts microSD FAT via sdfat on /dev/block/vold/public:M,m
-# at /mnt/media_rw/<UUID>, and often lacks vfat or rejects a second vfat mount
-# with EBUSY/ENODEV. Reuse vold's live mount directly when visible; otherwise
-# mount with the active fstype (sdfat, then vfat, then auto).
+# Samsung stock ROM mounts microSD / USB FAT via sdfat on
+# /dev/block/vold/public:M,m at /mnt/media_rw/<UUID>, and often lacks vfat or
+# rejects a second vfat mount with EBUSY/ENODEV. Reuse vold's live mount
+# directly when visible; otherwise mount with the active fstype (sdfat, then
+# vfat, then auto).
+BACK_DEV=""
 open_back() {
 	_need_rw=1
 	[ "${1:-rw}" = ro ] && _need_rw=0
 	[ -n "$BACK" ] && [ -d "$BACK" ] && return 0
 	_dev=$(find_sd_part GTS9W_BACK) || return 1
+	BACK_DEV=$_dev
 	_entry=$(find_mount_entry "$_dev" /proc/mounts "$_need_rw")
 	if [ -n "$_entry" ]; then
 		_mdir=${_entry% *}
@@ -171,9 +234,13 @@ zip_info() { $TOOL extract "$1" "$2/info.txt" $W/info.txt 2>/dev/null && head -n
 
 status() {
 	mkdir -p $W
-	if ! find_sd_name >/dev/null; then echo card=none; return; fi
+	if [ -z "$(list_removable_disks)" ]; then echo card=none; return; fi
 	if ! open_back ro; then echo card=other; return; fi
 	echo card=gts9wifi
+	case "$BACK_DEV" in
+		/dev/block/sd*) echo media=usb ;;
+		*) echo media=sd ;;
+	esac
 	parts_are_ubuntu && echo partitions=ubuntu || echo partitions=android
 	[ -f $BACK/ubuntu-boot.zip ] && echo "ubuntu=$(zip_info $BACK/ubuntu-boot.zip ubuntu)"
 	if [ -f $BACK/android-restore.zip ]; then
@@ -189,7 +256,7 @@ status() {
 backup() {
 	[ "$(getprop sys.boot_completed)" = 1 ] || die "Android has not finished booting"
 	parts_are_ubuntu && die "the boot partitions hold Ubuntu, not Android"
-	open_back || die "no gts9wifi microSD (GTS9W_BACK)"
+	open_back || die "no gts9wifi microSD or USB drive (GTS9W_BACK)"
 	rm -rf $W/set
 	mkdir -p $W/set
 	for n in boot init_boot vendor_boot dtbo; do
@@ -235,7 +302,7 @@ backup() {
 	cp $W/set/android-restore.zip $BACK/android-restore.zip.new && sync &&
 	[ "$(sha $BACK/android-restore.zip.new)" = "$(sha $W/set/android-restore.zip)" ] &&
 	mv $BACK/android-restore.zip.new $BACK/android-restore.zip ||
-		{ rm -f $BACK/android-restore.zip.new; die "could not write android-restore.zip to the card"; }
+		{ rm -f $BACK/android-restore.zip.new; die "could not write android-restore.zip to the drive"; }
 	sync
 	echo "OK: android-restore.zip updated ($(getprop ro.build.fingerprint))"
 	rm -rf $W/set $W/old.sums
@@ -244,7 +311,7 @@ backup() {
 
 fingerprint() {
 	[ -f $FP_SRC/calib.dat ] && [ -f $FP_SRC/egoptbds.dat ] || { echo "no calibration in $FP_SRC"; return 0; }
-	open_back || die "no gts9wifi microSD (GTS9W_BACK)"
+	open_back || die "no gts9wifi microSD or USB drive (GTS9W_BACK)"
 	mkdir -p $W
 	(cd $FP_SRC && sha256sum calib.dat egoptbds.dat) > $W/fp.sums
 	if cmp -s $W/fp.sums $BACK/fingerprint/SHA256SUMS; then
