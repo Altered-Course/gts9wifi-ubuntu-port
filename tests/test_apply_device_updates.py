@@ -100,6 +100,11 @@ class TestApplyDeviceUpdates(unittest.TestCase):
             self.assertEqual(stat.S_IMODE(u2a.stat().st_mode), 0o755)
             self.assertIn("is_internal_ufs_part", u2a.read_text(encoding="utf-8"))
 
+            osk = root / "usr/local/bin/gts9wifi-install-tabula-osk"
+            self.assertTrue(osk.is_file())
+            self.assertEqual(stat.S_IMODE(osk.stat().st_mode), 0o755)
+            self.assertIn("tabula-osk@besho-sho", osk.read_text(encoding="utf-8"))
+
             ff = (root / "etc/firefox/policies/policies.json").read_text(encoding="utf-8")
             self.assertIn("browser.cache.disk.enable", ff)
 

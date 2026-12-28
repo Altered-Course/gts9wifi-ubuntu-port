@@ -19,6 +19,7 @@ UUID="tabula-osk@besho-sho"
 EXT_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/gnome-shell/extensions/$UUID"
 VERSION="latest"
 WITH_TB=0
+SKIP_APT=0
 KEEP_BTN=0
 UNINSTALL=0
 DRY_RUN=0
@@ -31,6 +32,7 @@ while [ $# -gt 0 ]; do
 	case "$1" in
 		--version) VERSION=${2:?missing tag for --version}; shift 2 ;;
 		--with-typing-booster) WITH_TB=1; shift ;;
+		--skip-apt) SKIP_APT=1; shift ;;
 		--keep-floating-btn) KEEP_BTN=1; shift ;;
 		--uninstall) UNINSTALL=1; shift ;;
 		--dry-run) DRY_RUN=1; shift ;;
@@ -38,6 +40,12 @@ while [ $# -gt 0 ]; do
 		*) echo "unknown option: $1 (try --help)" >&2; exit 2 ;;
 	esac
 done
+
+# When invoked over SSH or sudo -u, connect to the active user session bus if available.
+if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && [ -S "/run/user/$(id -u)/bus" ]; then
+	export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+	export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+fi
 
 run() {
 	if [ "$DRY_RUN" -eq 1 ]; then
@@ -85,7 +93,7 @@ run curl -fSL "$URL" -o "$zip"
 echo "== Installing GNOME Shell extension ($UUID)"
 run gnome-extensions install --force "$zip"
 
-if [ "$WITH_TB" -eq 1 ]; then
+if [ "$WITH_TB" -eq 1 ] && [ "$SKIP_APT" -eq 0 ]; then
 	echo "== Installing ibus-typing-booster"
 	run sudo apt-get update -qq
 	run sudo apt-get install -y ibus-typing-booster

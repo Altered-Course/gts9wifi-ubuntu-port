@@ -17,20 +17,23 @@
 #   - GNOME 50/51-ready backend lookup in gnome-gts9wifi & fingerprint overlay
 #   - OLED grayscale font antialiasing & fixed dock favorites gschema overrides
 #   - /etc/fstab rootfs mount options (noatime,lazytime; default 5s commit) + fstrim.timer
+#   - Tabula OSK (Android/Gboard-style GNOME 50 keyboard + helper at /usr/local/bin/gts9wifi-install-tabula-osk)
 #
 # Usage:
-#   # On the tablet:
+#   # On the tablet (applies everything + installs Tabula OSK):
 #   sudo bash scripts/apply-device-updates.sh
 #
 #   # From your PC over USB (172.16.42.1) or Wi-Fi SSH:
 #   bash scripts/apply-device-updates.sh --ssh ubuntu@172.16.42.1
 #
 # Options:
-#   --ssh USER@HOST   Copy files over SSH and apply remotely with interactive sudo
-#   --dry-run         Show what would be backed up and installed without writing
-#   --root DIR        Install into an alternate rootfs directory (for testing)
-#   --force           Bypass the gts9wifi tablet safety check
-#   -h, --help        Show this help
+#   --ssh USER@HOST        Copy files over SSH and apply remotely with interactive sudo
+#   --no-osk               Skip installing Tabula OSK (keep stock GNOME on-screen keyboard)
+#   --with-typing-booster  Also install ibus-typing-booster for multi-language predictions
+#   --dry-run              Show what would be backed up and installed without writing
+#   --root DIR             Install into an alternate rootfs directory (offline/testing; skips OSK download)
+#   --force                Bypass the gts9wifi tablet safety check
+#   -h, --help             Show this help
 set -euo pipefail
 
 repo_dir=$(cd "$(dirname "$0")/.." && pwd)
@@ -38,14 +41,18 @@ ssh_target=""
 dry_run=0
 target_root="/"
 force=0
+install_osk=1
+with_typing_booster=0
 
 usage() {
-	sed -n '2,33p' "$0" | sed 's/^# \{0,1\}//'
+	sed -n '2,36p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 while [ $# -gt 0 ]; do
 	case "$1" in
 		--ssh) ssh_target=${2:?missing USER@HOST for --ssh}; shift 2 ;;
+		--no-osk) install_osk=0; shift ;;
+		--with-typing-booster) with_typing_booster=1; shift ;;
 		--dry-run) dry_run=1; shift ;;
 		--root) target_root=${2:?missing DIR for --root}; shift 2 ;;
 		--force) force=1; shift ;;
@@ -72,6 +79,7 @@ FILES=(
 	"0644|device/usr/share/glib-2.0/schemas/98-gts9wifi-device.gschema.override|/usr/share/glib-2.0/schemas/98-gts9wifi-device.gschema.override"
 	"0644|dualboot/99-gts9wifi-android.gschema.override|/usr/share/glib-2.0/schemas/99-gts9wifi-android.gschema.override"
 	"0755|dualboot/ubuntu-to-android|/usr/local/sbin/ubuntu-to-android"
+	"0755|scripts/install-tabula-osk.sh|/usr/local/bin/gts9wifi-install-tabula-osk"
 )
 
 # Updated only when already present on the target (e.g. GalaxyDeck installs).
@@ -99,6 +107,8 @@ if [ -n "$ssh_target" ]; then
 	remote_flags=""
 	[ "$dry_run" -eq 1 ] && remote_flags+=" --dry-run"
 	[ "$force" -eq 1 ] && remote_flags+=" --force"
+	[ "$install_osk" -eq 0 ] && remote_flags+=" --no-osk"
+	[ "$with_typing_booster" -eq 1 ] && remote_flags+=" --with-typing-booster"
 	local_tar=$(mktemp /tmp/gts9wifi-updates.XXXXXX.tar.gz)
 	trap 'rm -f "$local_tar"' EXIT
 	tar -C "$repo_dir" -czf "$local_tar" "${rel_paths[@]}"
@@ -252,7 +262,39 @@ if [ "$target_root" = "/" ]; then
 		systemctl enable --now fstrim.timer >/dev/null 2>&1 || true
 		systemctl disable --now fwupd-refresh.timer >/dev/null 2>&1 || true
 	fi
+	if [ "$install_osk" -eq 1 ]; then
+		desk_user=${SUDO_USER:-ubuntu}
+		if [ "$desk_user" = root ] || ! id "$desk_user" >/dev/null 2>&1; then
+			desk_user=$(awk -F: '$3 >= 1000 && $3 < 65534 { print $1; exit }' /etc/passwd || true)
+		fi
+		if [ -n "$desk_user" ] && id "$desk_user" >/dev/null 2>&1; then
+			if [ "$with_typing_booster" -eq 1 ] && ! dpkg -s ibus-typing-booster >/dev/null 2>&1; then
+				echo "== Installing ibus-typing-booster"
+				apt-get update -qq && apt-get install -y ibus-typing-booster || \
+					echo "  ! Could not install ibus-typing-booster (offline?)"
+			fi
+			desk_uid=$(id -u "$desk_user")
+			osk_args=(--skip-apt)
+			[ "$with_typing_booster" -eq 1 ] && osk_args+=(--with-typing-booster)
+			echo "== Installing Tabula OSK for user '$desk_user'"
+			if [ -S "/run/user/$desk_uid/bus" ]; then
+				sudo -u "$desk_user" \
+					XDG_RUNTIME_DIR="/run/user/$desk_uid" \
+					DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$desk_uid/bus" \
+					bash /usr/local/bin/gts9wifi-install-tabula-osk "${osk_args[@]}" || \
+					echo "  ! Tabula OSK install skipped (offline or download failed). Run 'gts9wifi-install-tabula-osk' once online."
+			elif command -v dbus-run-session >/dev/null 2>&1; then
+				sudo -u "$desk_user" dbus-run-session -- \
+					bash /usr/local/bin/gts9wifi-install-tabula-osk "${osk_args[@]}" || \
+					echo "  ! Tabula OSK install skipped (offline or download failed). Run 'gts9wifi-install-tabula-osk' once online."
+			else
+				sudo -u "$desk_user" \
+					bash /usr/local/bin/gts9wifi-install-tabula-osk "${osk_args[@]}" || \
+					echo "  ! Tabula OSK install skipped (offline or download failed). Run 'gts9wifi-install-tabula-osk' once online."
+			fi
+		fi
+	fi
 	echo ""
-	echo "Done! Log out and back in (or reboot) for 120 Hz GNOME Shell pacing, OLED fonts, and Firefox cache changes."
+	echo "Done! Log out and back in (or reboot) for 120 Hz GNOME Shell pacing, OLED fonts, Firefox cache, and Tabula OSK changes."
 	echo "Run 'gts9wifi-doctor --report' to verify all hardware subsystems."
 fi
