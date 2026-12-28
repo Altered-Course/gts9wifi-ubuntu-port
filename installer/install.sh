@@ -204,10 +204,11 @@ find_mount_entry() {
 	done < "$_mfile"
 	return 1
 }
-# List vold public volume IDs (public:M,m) belonging to $SD's partitions.
+# List vold public volume IDs (public:M,m) belonging to $SD or its partitions
+# (including whole-disk "superfloppy" FAT32 USB sticks with no partition table).
 disk_vold_ids() {
 	_found=0
-	for _p in $(list_disk_parts "$SD"); do
+	for _p in "$SD" $(list_disk_parts "$SD"); do
 		_mm=$(dev_maj_min "$_p" 2>/dev/null) || continue
 		[ -n "$_mm" ] || continue
 		echo "public:${_mm%%:*},${_mm##*:}"
@@ -241,7 +242,11 @@ release_sd() {
 		disk_vold_mounted && fail "Android did not release the $SD_DESC"
 	fi
 	for _mdev in "$SD" $(list_disk_parts "$SD"); do
-		for m in $(awk -v d="$_mdev" '$1 == d { print $2 }' /proc/mounts 2>/dev/null); do
+		_mps=""
+		while read -r _md _mp _; do
+			[ "$_md" = "$_mdev" ] && _mps="$_mps $_mp"
+		done < /proc/mounts
+		for m in $_mps; do
 			umount "$m" || fail "Could not unmount the $SD_DESC: $m"
 		done
 	done

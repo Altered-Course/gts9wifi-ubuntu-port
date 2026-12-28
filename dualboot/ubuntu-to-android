@@ -72,7 +72,7 @@ fi
 is_internal_ufs_part() {
     local real disk sys
     real=$(readlink -f "$1")
-    [[ "$real" == /dev/sd[a-z]*[0-9] ]] || return 1
+    [[ "$real" =~ ^/dev/sd[a-z]+[0-9]+$ ]] || return 1
     disk=$(basename "$real" | sed -E 's/[0-9]+$//')
     if [[ -e "/sys/block/$disk" ]]; then
         sys=$(readlink -f "/sys/block/$disk" 2>/dev/null || true)

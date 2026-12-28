@@ -101,6 +101,20 @@ class TestUsbStorageSupport(unittest.TestCase):
         self.assertIn('ATTR{bInterfaceClass}=="08"', tune)
         self.assertIn('ATTR{../power/control}="on"', tune)
 
+    def test_android_scripts_avoid_awk_and_gadget_uses_bus_paths(self):
+        for rel in (
+            "installer/install.sh",
+            "installer/restore.sh",
+            "installer/magisk/module/gts9w.sh",
+            "dualboot/to-ubuntu.sh",
+        ):
+            text = (REPO / rel).read_text(encoding="utf-8")
+            self.assertNotRegex(text, r"(?m)^[^#\n]*\bawk\b", f"{rel} should not depend on awk (missing in Android toybox)")
+
+        gadget = (REPO / "device/usr/libexec/gts9wifi-usb-gadget").read_text(encoding="utf-8")
+        self.assertIn("/sys/bus/platform/devices/a600000.usb/power/control", gadget)
+        self.assertIn("/sys/bus/platform/devices/88e8000.phy/power/control", gadget)
+
 
 if __name__ == "__main__":
     unittest.main()

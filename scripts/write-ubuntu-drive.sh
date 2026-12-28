@@ -172,9 +172,9 @@ done < <(lsblk -nr -o PATH,MOUNTPOINT "$dev")
 
 echo "== Writing Ubuntu image to $dev"
 case "$src_kind" in
-	zip) unzip -p "$src" gts9wifi/sd.img.zst | zstd -dc | dd of="$dev" bs=4M conv=fsync status=progress ;;
-	zst) zstd -dc "$src" | dd of="$dev" bs=4M conv=fsync status=progress ;;
-	img) dd if="$src" of="$dev" bs=4M conv=fsync status=progress ;;
+	zip) unzip -p "$src" gts9wifi/sd.img.zst | zstd -dc | dd of="$dev" bs=4M iflag=fullblock conv=fsync status=progress ;;
+	zst) zstd -dc "$src" | dd of="$dev" bs=4M iflag=fullblock conv=fsync status=progress ;;
+	img) dd if="$src" of="$dev" bs=4M iflag=fullblock conv=fsync status=progress ;;
 esac
 sync
 

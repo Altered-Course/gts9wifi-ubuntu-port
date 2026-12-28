@@ -225,6 +225,7 @@ close_back() {
 		umount "$BACK_MNT"
 	fi
 	BACK=""
+	BACK_DEV=""
 	BACK_MOUNTED=0
 	rmdir "$BACK_MNT" "$W" 2>/dev/null
 }

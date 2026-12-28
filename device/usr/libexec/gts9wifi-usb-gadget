@@ -32,8 +32,8 @@ disable_usb_root_autosuspend() {
     # Keep the USB controller, PHY, and the root USB device awake so runtime
     # suspend can never drop the root filesystem.
     for _ctrl in \
-        /sys/devices/platform/soc@0/a600000.usb/power/control \
-        /sys/devices/platform/soc@0/88e8000.phy/power/control; do
+        /sys/bus/platform/devices/a600000.usb/power/control \
+        /sys/bus/platform/devices/88e8000.phy/power/control; do
         [ -w "$_ctrl" ] && echo on > "$_ctrl" 2>/dev/null || true
     done
     _p=${USB_ROOT_SYS:-}
