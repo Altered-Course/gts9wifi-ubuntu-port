@@ -125,8 +125,13 @@ class TestApplyDeviceUpdates(unittest.TestCase):
             self.assertIn("ExtraDim", polish_js)
             self.assertIn("DoubleTapTopBarSleep", polish_js)
             self.assertIn("PortraitSplitScreen", polish_js)
+            self.assertIn("ScreenshotBridge", polish_js)
             self.assertIn("Confirm: Switch to Android?", polish_js)
             self.assertIn("Confirm: Reboot to Recovery?", polish_js)
+
+            pk_py = (root / "usr/libexec/gts9wifi-power-key").read_text(encoding="utf-8")
+            self.assertIn("org.gnome.Shell.Extensions.Gts9wifi", pk_py)
+            self.assertIn("org.freedesktop.portal.Screenshot", pk_py)
 
             ext_schema = (root / "usr/share/glib-2.0/schemas/org.gnome.shell.extensions.gts9wifi.gschema.xml").read_text(encoding="utf-8")
             self.assertIn("extra-dim-enabled", ext_schema)
@@ -148,11 +153,17 @@ class TestApplyDeviceUpdates(unittest.TestCase):
             self.assertTrue(thermal.is_file())
             self.assertEqual(stat.S_IMODE(thermal.stat().st_mode), 0o755)
             self.assertTrue((root / "usr/lib/systemd/system/gts9wifi-thermal-charge.service").is_file())
+            thermal_want = root / "etc/systemd/system/multi-user.target.wants/gts9wifi-thermal-charge.service"
+            self.assertTrue(thermal_want.is_symlink())
+            self.assertEqual(str(thermal_want.readlink()), "/usr/lib/systemd/system/gts9wifi-thermal-charge.service")
 
             bt_ap = root / "usr/libexec/gts9wifi-bt-autopause"
             self.assertTrue(bt_ap.is_file())
             self.assertEqual(stat.S_IMODE(bt_ap.stat().st_mode), 0o755)
             self.assertTrue((root / "usr/lib/systemd/user/gts9wifi-bt-autopause.service").is_file())
+            bt_want = root / "etc/systemd/user/graphical-session.target.wants/gts9wifi-bt-autopause.service"
+            self.assertTrue(bt_want.is_symlink())
+            self.assertEqual(str(bt_want.readlink()), "/usr/lib/systemd/user/gts9wifi-bt-autopause.service")
 
             ff = (root / "etc/firefox/policies/policies.json").read_text(encoding="utf-8")
             self.assertIn("browser.cache.disk.enable", ff)

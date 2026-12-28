@@ -117,6 +117,45 @@ class TestBtAutoPause(unittest.TestCase):
         self.assertFalse(bt_mod.is_audio_bt_device({"Icon": "input-mouse", "UUIDs": []}))
         self.assertFalse(bt_mod.is_audio_bt_device({}))
 
+    def test_only_pauses_when_last_audio_device_disconnects(self):
+        class FakeParams:
+            def __init__(self, payload):
+                self._payload = payload
+
+            def unpack(self):
+                return self._payload
+
+        watcher = object.__new__(bt_mod.BtAutoPause)
+        watcher.system_bus = None
+        watcher.session_bus = None
+        watcher.connected_audio = {"/dev/buds", "/dev/speaker"}
+        watcher._get_device_props = lambda _path: {}
+
+        calls = []
+        orig_pause = bt_mod.pause_mpris_players
+        orig_mute = bt_mod.mute_default_sink
+        bt_mod.pause_mpris_players = lambda _bus: (calls.append("pause") or 1)
+        bt_mod.mute_default_sink = lambda: (calls.append("mute") or True)
+        try:
+            # First disconnect: speaker still connected -> do not pause or mute.
+            watcher.on_properties_changed(
+                None, None, "/dev/buds", None, None,
+                FakeParams(("org.bluez.Device1", {"Connected": False}, [])),
+            )
+            self.assertEqual(calls, [])
+            self.assertEqual(watcher.connected_audio, {"/dev/speaker"})
+
+            # Last disconnect: no BT audio left -> pause and mute.
+            watcher.on_properties_changed(
+                None, None, "/dev/speaker", None, None,
+                FakeParams(("org.bluez.Device1", {"Connected": False}, [])),
+            )
+            self.assertEqual(calls, ["pause", "mute"])
+            self.assertEqual(watcher.connected_audio, set())
+        finally:
+            bt_mod.pause_mpris_players = orig_pause
+            bt_mod.mute_default_sink = orig_mute
+
 
 if __name__ == "__main__":
     unittest.main()

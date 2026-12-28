@@ -1,5 +1,6 @@
 [Unit]
 Description=Auto-pause media and mute speakers on Bluetooth audio disconnect
+PartOf=graphical-session.target
 After=graphical-session.target pipewire.service
 
 [Service]

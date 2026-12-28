@@ -19,6 +19,7 @@ import {
     ExtraDim,
     KeepAwake,
     PortraitSplitScreen,
+    ScreenshotBridge,
     SpenRotationLock,
     Tab9QuickSettings,
     TouchLock,
@@ -47,6 +48,7 @@ export default class Gts9wifiExtension extends Extension {
             new AutoMaximize(settings),
             new DoubleTapTopBarSleep(settings),
             new PortraitSplitScreen(settings),
+            new ScreenshotBridge(),
             new Tab9QuickSettings(settings),
         ];
 

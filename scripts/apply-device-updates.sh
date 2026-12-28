@@ -268,6 +268,15 @@ if [ "$dry_run" -eq 1 ]; then
 	exit 0
 fi
 
+# Enable new systemd units via wants symlinks so offline --root installs
+# (such as scripts/write-ubuntu-drive.sh) boot with both services active.
+mkdir -p "$(dest_path "/etc/systemd/system/multi-user.target.wants")"
+ln -sfn /usr/lib/systemd/system/gts9wifi-thermal-charge.service \
+	"$(dest_path "/etc/systemd/system/multi-user.target.wants/gts9wifi-thermal-charge.service")"
+mkdir -p "$(dest_path "/etc/systemd/user/graphical-session.target.wants")"
+ln -sfn /usr/lib/systemd/user/gts9wifi-bt-autopause.service \
+	"$(dest_path "/etc/systemd/user/graphical-session.target.wants/gts9wifi-bt-autopause.service")"
+
 if [ -d "$backup_dir" ]; then
 	echo "== Previous files backed up under: $backup_dir"
 fi
@@ -323,6 +332,10 @@ if [ "$target_root" = "/" ]; then
 				XDG_RUNTIME_DIR="/run/user/$desk_uid" \
 				DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$desk_uid/bus" \
 				systemctl --user restart gts9wifi-bt-autopause.service >/dev/null 2>&1 || true
+			sudo -u "$desk_user" \
+				XDG_RUNTIME_DIR="/run/user/$desk_uid" \
+				DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$desk_uid/bus" \
+				systemctl --user try-restart gts9wifi-power-key.service >/dev/null 2>&1 || true
 		fi
 		if [ "$install_osk" -eq 1 ]; then
 			if [ "$with_typing_booster" -eq 1 ] && ! dpkg -s ibus-typing-booster >/dev/null 2>&1; then

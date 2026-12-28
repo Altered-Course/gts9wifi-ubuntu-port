@@ -33,7 +33,6 @@ import datetime
 import os
 from pathlib import Path
 import struct
-import subprocess
 import sys
 import time
 
@@ -96,11 +95,11 @@ def read(path):
 def haptic_buzz(duration_ms=24, strength=50000):
     if os.path.exists(HAPTIC_BIN):
         try:
-            subprocess.Popen(
+            Gio.Subprocess.new(
                 [HAPTIC_BIN, str(duration_ms), str(strength)],
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                Gio.SubprocessFlags.NONE,
             )
-        except OSError:
+        except GLib.Error:
             pass
 
 
@@ -184,6 +183,8 @@ class PowerKey:
             data = os.read(fd, EVENT.size * 64)
         except BlockingIOError:
             return True
+        except OSError:
+            return False
         for off in range(0, len(data) - EVENT.size + 1, EVENT.size):
             _, _, etype, code, value = EVENT.unpack_from(data, off)
             if etype != EV_KEY:
@@ -252,10 +253,26 @@ class PowerKey:
             out_dir = Path('/tmp')
         stamp = datetime.datetime.now().strftime('%Y-%m-%d_%H-%M-%S')
         target = str(out_dir / f'Screenshot-{stamp}.png')
-        self.call(
-            self.session, 'org.gnome.Shell.Screenshot',
-            '/org/gnome/Shell/Screenshot', 'org.gnome.Shell.Screenshot',
-            'Screenshot', GLib.Variant('(bbs)', (False, True, target)),
+
+        # GNOME 42-50 blocks external callers on org.gnome.Shell.Screenshot;
+        # prefer the Tab9 Extras in-shell ScreenshotBridge and fall back to the
+        # desktop portal if the extension is disabled.
+        def on_bridge_done(bus, res):
+            try:
+                bus.call_finish(res)
+            except GLib.Error:
+                self.call(
+                    self.session, 'org.freedesktop.portal.Desktop',
+                    '/org/freedesktop/portal/desktop',
+                    'org.freedesktop.portal.Screenshot', 'Screenshot',
+                    GLib.Variant('(sa{sv})', ('', {'interactive': GLib.Variant('b', False)})),
+                )
+
+        self.session.call(
+            'org.gnome.Shell', '/org/gnome/Shell/Extensions/Gts9wifi',
+            'org.gnome.Shell.Extensions.Gts9wifi', 'TakeScreenshot',
+            GLib.Variant('(s)', (target,)), None, Gio.DBusCallFlags.NONE,
+            3000, None, on_bridge_done,
         )
 
     def screensaver(self, method, args=None):

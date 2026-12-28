@@ -165,7 +165,7 @@ class BtAutoPause:
         if not was_audio:
             props = self._get_device_props(path)
             was_audio = is_audio_bt_device(props)
-        if not was_audio:
+        if not was_audio or self.connected_audio:
             return
 
         paused = pause_mpris_players(self.session_bus)
@@ -178,6 +178,9 @@ class BtAutoPause:
 
 
 def main() -> int:
+    if Gio is None or GLib is None:
+        print("gts9wifi-bt-autopause: python3-gi is required", file=sys.stderr)
+        return 1
     system_bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
     session_bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
     watcher = BtAutoPause(system_bus, session_bus)

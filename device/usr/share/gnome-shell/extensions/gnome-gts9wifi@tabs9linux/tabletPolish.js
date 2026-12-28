@@ -9,8 +9,9 @@
 //   - AutoRefreshRate     : drop OLED to 60 Hz in Power Saver, restore 120 Hz otherwise
 //   - KeepAwake           : inhibit idle blank/suspend (Caffeine)
 //   - AutoMaximize        : opt-in auto-maximize for new normal windows
-//   - DoubleTapTopBarSleep: double-tap empty top bar space to sleep
+//   - DoubleTapTopBarSleep: double-tap empty top bar space to sleep (locks first)
 //   - PortraitSplitScreen : portrait top/bottom 50-50 split-screen snap
+//   - ScreenshotBridge    : session D-Bus screenshot helper for Power+VolDown combo
 //   - Tab9QuickSettings   : single clean QuickMenuToggle inside Quick Settings
 
 import Clutter from 'gi://Clutter';
@@ -18,6 +19,7 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import Meta from 'gi://Meta';
+import Shell from 'gi://Shell';
 import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
@@ -332,6 +334,8 @@ export class EdgeGestures {
             this._active = null;
             return;
         }
+        if (isStylusDevice(event.get_device?.()))
+            return;
         const mon = Main.layoutManager.primaryMonitor;
         if (!mon)
             return;
@@ -786,17 +790,34 @@ export class AutoMaximize {
 
 const DOUBLE_TAP_WINDOW_US = 380_000;
 const DOUBLE_TAP_MAX_DIST_PX = 44;
+const SLEEP_LOCK_WAIT_MS = 2000;
 const CONFIRM_TIMEOUT_MS = 5000;
+const SCREENSHOT_IFACE_XML = `
+<node>
+  <interface name="org.gnome.Shell.Extensions.Gts9wifi">
+    <method name="TakeScreenshot">
+      <arg type="s" direction="in" name="filename"/>
+      <arg type="b" direction="out" name="ok"/>
+    </method>
+  </interface>
+</node>`;
 
 export class DoubleTapTopBarSleep {
     constructor(settings) {
         this._settings = settings;
         this._settingsId = 0;
         this._panelId = 0;
+        this._lockPollId = 0;
+        this._screensaverSettings = null;
         this._lastTap = null;
     }
 
     enable() {
+        try {
+            this._screensaverSettings = new Gio.Settings({schema_id: 'org.gnome.desktop.screensaver'});
+        } catch {
+            this._screensaverSettings = null;
+        }
         this._settingsId = this._settings.connect('changed::double-tap-topbar-sleep', () => this._sync());
         this._sync();
     }
@@ -805,7 +826,9 @@ export class DoubleTapTopBarSleep {
         if (this._settingsId)
             this._settings.disconnect(this._settingsId);
         this._settingsId = 0;
+        this._cancelLockPoll();
         this._disconnectPanel();
+        this._screensaverSettings = null;
     }
 
     _sync() {
@@ -826,6 +849,13 @@ export class DoubleTapTopBarSleep {
             Main.panel.disconnect(this._panelId);
         this._panelId = 0;
         this._lastTap = null;
+    }
+
+    _cancelLockPoll() {
+        if (this._lockPollId) {
+            GLib.source_remove(this._lockPollId);
+            this._lockPollId = 0;
+        }
     }
 
     _isEmptyPanelActor(actor) {
@@ -870,8 +900,7 @@ export class DoubleTapTopBarSleep {
         return Clutter.EVENT_PROPAGATE;
     }
 
-    _sleep() {
-        triggerHaptic(18, 42000);
+    _suspendNow() {
         try {
             Gio.DBus.system.call(
                 'org.freedesktop.login1',
@@ -886,6 +915,140 @@ export class DoubleTapTopBarSleep {
                 () => {});
         } catch (e) {
             console.error(`GTS9WIFI double-tap sleep failed: ${e.message}`);
+        }
+    }
+
+    _sleep() {
+        if (this._lockPollId)
+            return;
+        triggerHaptic(18, 42000);
+        // Match gts9wifi-power-key: lock before requesting logind Suspend so
+        // GNOME's lock animation finishes before the OLED powers down (avoiding
+        // logind's 5 s delay-inhibitor timeout on every suspend).
+        const wantLock = this._screensaverSettings?.get_boolean('lock-enabled') ?? false;
+        if (!wantLock || Main.screenShield?.locked || !Main.screenShield?.lock) {
+            this._suspendNow();
+            return;
+        }
+        try {
+            Main.screenShield.lock(true);
+        } catch {
+            this._suspendNow();
+            return;
+        }
+        let waitedMs = 0;
+        this._lockPollId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 100, () => {
+            waitedMs += 100;
+            if (!Main.screenShield?.locked && waitedMs < SLEEP_LOCK_WAIT_MS)
+                return GLib.SOURCE_CONTINUE;
+            this._lockPollId = 0;
+            this._suspendNow();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+}
+
+export class ScreenshotBridge {
+    constructor() {
+        this._dbus = null;
+        this._flash = null;
+    }
+
+    enable() {
+        try {
+            this._dbus = Gio.DBusExportedObject.wrapJSObject(SCREENSHOT_IFACE_XML, this);
+            this._dbus.export(Gio.DBus.session, '/org/gnome/Shell/Extensions/Gts9wifi');
+        } catch (e) {
+            console.error(`GTS9WIFI ScreenshotBridge export failed: ${e.message}`);
+            this._dbus = null;
+        }
+    }
+
+    disable() {
+        if (this._dbus) {
+            try {
+                this._dbus.unexport();
+            } catch {}
+            this._dbus = null;
+        }
+        if (this._flash) {
+            try {
+                this._flash.remove_all_transitions?.();
+                Main.layoutManager.removeChrome(this._flash);
+                this._flash.destroy();
+            } catch {}
+            this._flash = null;
+        }
+    }
+
+    _showFlash() {
+        if (!this._flash) {
+            this._flash = new St.Widget({
+                reactive: false,
+                visible: false,
+                style: 'background-color: #ffffff;',
+            });
+            Main.layoutManager.addTopChrome(this._flash, {
+                trackFullscreen: true,
+                affectsInputRegion: false,
+                affectsStruts: false,
+            });
+        }
+        this._flash.remove_all_transitions?.();
+        this._flash.set_position(0, 0);
+        this._flash.set_size(global.stage.width, global.stage.height);
+        this._flash.opacity = 160;
+        this._flash.show();
+        this._flash.ease({
+            opacity: 0,
+            duration: 180,
+            mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+            onComplete: () => this._flash?.hide(),
+        });
+    }
+
+    TakeScreenshot(filename) {
+        if (Main.sessionMode.isLocked || Main.sessionMode.isGreeter || isFingerprintActive())
+            return false;
+        const target = filename && filename.trim()
+            ? filename.trim()
+            : GLib.build_filenamev([
+                GLib.get_home_dir(), 'Pictures', 'Screenshots',
+                `Screenshot-${GLib.DateTime.new_now_local().format('%Y-%m-%d_%H-%M-%S')}.png`,
+            ]);
+        try {
+            const parent = GLib.path_get_dirname(target);
+            GLib.mkdir_with_parents(parent, 0o755);
+            const stream = Gio.MemoryOutputStream.new_resizable();
+            const shooter = new Shell.Screenshot();
+            shooter.screenshot(false, stream, (src, res) => {
+                try {
+                    src.screenshot_finish(res);
+                    stream.close(null);
+                    const bytes = stream.steal_as_bytes();
+                    const file = Gio.File.new_for_path(target);
+                    file.replace_contents(bytes.toArray(), null, false,
+                        Gio.FileCreateFlags.REPLACE_DESTINATION, null);
+                    try {
+                        St.Clipboard.get_default().set_content(
+                            St.ClipboardType.CLIPBOARD, 'image/png', bytes);
+                    } catch {}
+                    this._showFlash();
+                    Main.notify('Screenshot saved', GLib.path_get_basename(target));
+                } catch (e) {
+                    console.error(`GTS9WIFI Shell.Screenshot failed: ${e.message}`);
+                    try {
+                        Main.screenshotUI?.open();
+                    } catch {}
+                }
+            });
+            return true;
+        } catch (e) {
+            console.error(`GTS9WIFI TakeScreenshot failed: ${e.message}`);
+            try {
+                Main.screenshotUI?.open();
+            } catch {}
+            return false;
         }
     }
 }
@@ -1073,7 +1236,7 @@ class Tab9QuickToggle extends QuickSettings.QuickMenuToggle {
             }
             this._resetConfirms();
             triggerHaptic(22, 46000);
-            Main.panel.statusArea.quickSettings.menu.close();
+            Main.panel?.statusArea?.quickSettings?.menu?.close();
             onConfirm();
         };
 
@@ -1120,7 +1283,7 @@ class Tab9QuickToggle extends QuickSettings.QuickMenuToggle {
         this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
         const splitTop = new PopupMenu.PopupImageMenuItem('Split Top Half', 'go-top-symbolic');
         splitTop.connect('activate', () => {
-            Main.panel.statusArea.quickSettings.menu.close();
+            Main.panel?.statusArea?.quickSettings?.menu?.close();
             this._scheduleAction(180, () => {
                 if (snapFocusedWindowHalf('top'))
                     triggerHaptic(14, 34000);
@@ -1130,7 +1293,7 @@ class Tab9QuickToggle extends QuickSettings.QuickMenuToggle {
 
         const splitBottom = new PopupMenu.PopupImageMenuItem('Split Bottom Half', 'go-bottom-symbolic');
         splitBottom.connect('activate', () => {
-            Main.panel.statusArea.quickSettings.menu.close();
+            Main.panel?.statusArea?.quickSettings?.menu?.close();
             this._scheduleAction(180, () => {
                 if (snapFocusedWindowHalf('bottom'))
                     triggerHaptic(14, 34000);
@@ -1141,7 +1304,7 @@ class Tab9QuickToggle extends QuickSettings.QuickMenuToggle {
         const shot = new PopupMenu.PopupImageMenuItem('Take Screenshot', 'camera-photo-symbolic');
         shot.connect('activate', () => {
             triggerHaptic(18, 42000);
-            Main.panel.statusArea.quickSettings.menu.close();
+            Main.panel?.statusArea?.quickSettings?.menu?.close();
             this._scheduleAction(250, () => {
                 try {
                     Main.screenshotUI?.open();
