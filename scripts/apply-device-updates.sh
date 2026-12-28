@@ -328,6 +328,21 @@ if [ "$target_root" = "/" ]; then
 					echo "  seeded touch CSS:  $desk_home/.config/$gtk_dir/gtk.css"
 				fi
 			done
+			gtk3_css="$desk_home/.config/gtk-3.0/gtk.css"
+			if [ -f "$gtk3_css" ] && ! grep -q 'decoration' "$gtk3_css"; then
+				cat >> "$gtk3_css" <<'EOF'
+
+/* Replace Cairo CPU-blurred CSD drop shadows with a crisp 1px border so GTK3
+   window resizing stays responsive at 2560x1600 / 120 Hz. Leave margin alone
+   so touch/mouse edge resize handles stay easy to grab. */
+decoration,
+decoration:backdrop {
+    box-shadow: 0 0 0 1px rgba(128, 128, 128, 0.32);
+}
+EOF
+				chown "$desk_user:$desk_user" "$gtk3_css"
+				echo "  updated GTK3 CSS:  $gtk3_css (disabled CPU drop shadows)"
+			fi
 		fi
 		if command -v systemctl >/dev/null 2>&1 && [ -S "/run/user/$desk_uid/bus" ]; then
 			sudo -u "$desk_user" \

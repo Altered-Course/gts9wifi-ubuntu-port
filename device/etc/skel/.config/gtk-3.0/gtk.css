@@ -16,3 +16,11 @@ windowcontrols button {
     min-width: 34px;
     min-height: 34px;
 }
+
+/* Replace Cairo CPU-blurred CSD drop shadows with a crisp 1px border so GTK3
+   window resizing stays responsive at 2560x1600 / 120 Hz. Leave margin alone
+   so touch/mouse edge resize handles stay easy to grab. */
+decoration,
+decoration:backdrop {
+    box-shadow: 0 0 0 1px rgba(128, 128, 128, 0.32);
+}

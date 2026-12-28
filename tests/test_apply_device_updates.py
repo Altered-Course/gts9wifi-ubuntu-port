@@ -125,6 +125,9 @@ class TestApplyDeviceUpdates(unittest.TestCase):
             self.assertEqual((root / "etc/default/apport").read_text(encoding="utf-8").strip().splitlines()[-1], "enabled=0")
             self.assertIn('Unattended-Upgrade "0"', (root / "etc/apt/apt.conf.d/20auto-upgrades").read_text(encoding="utf-8"))
             self.assertIn("min-width: 14px", (root / "etc/skel/.config/gtk-4.0/gtk.css").read_text(encoding="utf-8"))
+            gtk3_css = (root / "etc/skel/.config/gtk-3.0/gtk.css").read_text(encoding="utf-8")
+            self.assertIn("decoration:backdrop", gtk3_css)
+            self.assertIn("box-shadow: 0 0 0 1px", gtk3_css)
 
             polish_js = (root / "usr/share/gnome-shell/extensions/gnome-gts9wifi@tabs9linux/tabletPolish.js").read_text(encoding="utf-8")
             self.assertIn("ExtraDim", polish_js)
