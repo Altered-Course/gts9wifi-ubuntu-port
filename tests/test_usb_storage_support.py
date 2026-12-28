@@ -140,6 +140,33 @@ class TestUsbStorageSupport(unittest.TestCase):
         text = (REPO / "scripts/write-ubuntu-drive.sh").read_text(encoding="utf-8")
         self.assertIn("mdev=${mdev%%[*}", text)
 
+    def test_install_tablet_extras_syntax_list_and_dry_run(self):
+        script = REPO / "scripts/install-tablet-extras.sh"
+        self.assertTrue(bool(script.stat().st_mode & stat.S_IXUSR))
+        res_syn = subprocess.run(["bash", "-n", str(script)], capture_output=True, text=True)
+        self.assertEqual(res_syn.returncode, 0, res_syn.stderr)
+
+        res_help = subprocess.run(["bash", str(script), "--help"], capture_output=True, text=True)
+        self.assertEqual(res_help.returncode, 0, res_help.stderr)
+        self.assertIn("--extensions", res_help.stdout)
+        self.assertNotIn("set -euo pipefail", res_help.stdout)
+
+        res_list = subprocess.run(["bash", str(script), "--list"], capture_output=True, text=True)
+        self.assertEqual(res_list.returncode, 0, res_list.stderr)
+        self.assertIn("quick-settings-audio-panel@rayzeq.github.io", res_list.stdout)
+        self.assertIn("com.github.flxzt.rnote", res_list.stdout)
+
+        res_dry = subprocess.run(
+            ["bash", str(script), "--dry-run", "--all"],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(res_dry.returncode, 0, res_dry.stderr)
+        self.assertIn("[dry-run] gnome-extensions enable blur-my-shell@aunetx", res_dry.stdout)
+        self.assertIn("static-blur=true", res_dry.stdout)
+        self.assertIn("com.github.flxzt.rnote", res_dry.stdout)
+        self.assertIn("org.kde.krita", res_dry.stdout)
+        self.assertIn("info.febvre.Komikku", res_dry.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

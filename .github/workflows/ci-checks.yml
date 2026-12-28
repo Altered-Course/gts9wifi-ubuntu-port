@@ -20,6 +20,9 @@ jobs:
           for f in \
             scripts/assemble-ubuntu-26.04.sh \
             scripts/apply-device-updates.sh \
+            scripts/write-ubuntu-drive.sh \
+            scripts/install-tabula-osk.sh \
+            scripts/install-tablet-extras.sh \
             scripts/build-gts9wifi-*.sh \
             scripts/build-sensor-packages.sh \
             scripts/build-camera-packages.sh \
@@ -76,7 +79,7 @@ jobs:
 
       - name: Python unit tests
         run: |
-          python3 -B -m unittest -v tests/test_gts9wifi_doctor.py tests/test_apply_device_updates.py tests/test_panel_coldboot_recover.py tests/test_tablet_services.py
+          python3 -B -m unittest -v tests/test_gts9wifi_doctor.py tests/test_apply_device_updates.py tests/test_panel_coldboot_recover.py tests/test_tablet_services.py tests/test_usb_storage_support.py
 
       - name: Fingerprint extension JS unit tests
         run: |

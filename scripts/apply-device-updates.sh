@@ -110,6 +110,7 @@ FILES=(
 	"0644|dualboot/99-gts9wifi-android.gschema.override|/usr/share/glib-2.0/schemas/99-gts9wifi-android.gschema.override"
 	"0755|dualboot/ubuntu-to-android|/usr/local/sbin/ubuntu-to-android"
 	"0755|scripts/install-tabula-osk.sh|/usr/local/bin/gts9wifi-install-tabula-osk"
+	"0755|scripts/install-tablet-extras.sh|/usr/local/bin/gts9wifi-install-tablet-extras"
 )
 
 # Updated only when already present on the target (e.g. GalaxyDeck installs).

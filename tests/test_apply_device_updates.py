@@ -105,6 +105,11 @@ class TestApplyDeviceUpdates(unittest.TestCase):
             self.assertEqual(stat.S_IMODE(osk.stat().st_mode), 0o755)
             self.assertIn("tabula-osk@besho-sho", osk.read_text(encoding="utf-8"))
 
+            extras = root / "usr/local/bin/gts9wifi-install-tablet-extras"
+            self.assertTrue(extras.is_file())
+            self.assertEqual(stat.S_IMODE(extras.stat().st_mode), 0o755)
+            self.assertIn("com.github.flxzt.rnote", extras.read_text(encoding="utf-8"))
+
             upower = (root / "etc/UPower/UPower.conf.d/90-gts9wifi-critical-battery.conf").read_text(encoding="utf-8")
             self.assertIn("PercentageAction=5", upower)
             self.assertIn("CriticalPowerAction=PowerOff", upower)
