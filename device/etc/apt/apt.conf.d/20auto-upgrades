@@ -1,0 +1,4 @@
+# Avoid random background apt metadata/upgrade bursts stalling USB/microSD I/O;
+# users can still update manually via apt or GNOME Software.
+APT::Periodic::Update-Package-Lists "0";
+APT::Periodic::Unattended-Upgrade "0";

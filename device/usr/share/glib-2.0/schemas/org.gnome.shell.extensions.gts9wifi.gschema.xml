@@ -29,5 +29,56 @@
       <summary>Touchscreen long-press delay (ms)</summary>
       <description>Hold duration in milliseconds before one-finger long-press right-click arms.</description>
     </key>
+    <key name="touch-right-click-haptics" type="b">
+      <default>true</default>
+      <summary>Haptic feedback on touch right-click</summary>
+      <description>Trigger a short vibration pulse when long-press or two-finger right-click fires.</description>
+    </key>
+    <key name="extra-dim-enabled" type="b">
+      <default>false</default>
+      <summary>Extra Dim below minimum backlight</summary>
+      <description>Apply a subtle dark stage overlay to dim the OLED screen further in pitch-black rooms.</description>
+    </key>
+    <key name="extra-dim-level" type="i">
+      <range min="10" max="75"/>
+      <default>40</default>
+      <summary>Extra Dim strength (%)</summary>
+      <description>Opacity percentage of the Extra Dim OLED overlay.</description>
+    </key>
+    <key name="touch-lock-enabled" type="b">
+      <default>false</default>
+      <summary>S Pen Touch Lock (ignore finger touch)</summary>
+      <description>Ignore finger touches below the top bar while keeping the Wacom S Pen active for palm-free drawing and note-taking.</description>
+    </key>
+    <key name="spen-rotation-lock" type="b">
+      <default>true</default>
+      <summary>Pause auto-rotate while using S Pen</summary>
+      <description>Temporarily lock screen rotation while the S Pen is hovering or writing so the display does not flip flat on a desk.</description>
+    </key>
+    <key name="auto-60hz-power-saver" type="b">
+      <default>true</default>
+      <summary>Drop to 60 Hz in Power Saver</summary>
+      <description>Automatically switch the OLED panel to 60 Hz when Power Saver is active and restore 120 Hz in Balanced or Performance.</description>
+    </key>
+    <key name="edge-gestures-enabled" type="b">
+      <default>true</default>
+      <summary>Android-style edge swipe Back and Forward</summary>
+      <description>Swipe inward from the left or right screen edge to trigger Back or Forward navigation.</description>
+    </key>
+    <key name="caffeine-enabled" type="b">
+      <default>false</default>
+      <summary>Keep screen awake</summary>
+      <description>Inhibit idle screen blanking and suspend while reading or watching content.</description>
+    </key>
+    <key name="auto-maximize-windows" type="b">
+      <default>false</default>
+      <summary>Auto-maximize new app windows</summary>
+      <description>Automatically maximize new normal application windows for a tablet-native feel.</description>
+    </key>
+    <key name="quick-settings-toggles" type="b">
+      <default>true</default>
+      <summary>Show Tab9 Tablet menu in Quick Settings</summary>
+      <description>Add a compact Tab9 Tablet menu tile inside GNOME Quick Settings for Charge Bypass, 80% limit, Extra Dim, Touch Lock, Keep Awake, and Screenshot.</description>
+    </key>
   </schema>
 </schemalist>

@@ -1,0 +1,18 @@
+/* Galaxy Tab S9 touch-friendly GTK4 targets */
+scrollbar > range > trough > slider {
+    min-width: 10px;
+    min-height: 10px;
+    border-radius: 6px;
+}
+
+scrollbar.hovering > range > trough > slider,
+scrollbar > range > trough > slider:active {
+    min-width: 14px;
+    min-height: 14px;
+}
+
+headerbar button,
+windowcontrols button {
+    min-width: 34px;
+    min-height: 34px;
+}

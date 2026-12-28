@@ -1,3 +1,6 @@
-# Let the seat's user read the power key: gts9wifi-power-key runs in the
-# GNOME session and tells a short press (suspend) from a long one (power menu).
+# Let the seat's user read power/volume keys (gts9wifi-power-key handles short
+# press suspend, long press power menu, and Power + Volume Down screenshots)
+# and trigger short haptic pulses on the vibration motor.
 SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="pmic_pwrkey", TAG+="uaccess"
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="pmic_resin|gpio-keys|gpio_keys", TAG+="uaccess"
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="*vibrator*", TAG+="uaccess"

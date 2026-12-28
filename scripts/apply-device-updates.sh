@@ -12,10 +12,15 @@
 #   - /usr/lib/udev/rules.d/90-gts9wifi-hide-android.rules (match internal UFS by ufshc, never hide USB drives)
 #   - /usr/libexec/gts9wifi-usb-gadget (skip peripheral gadget & autosuspend when booted from USB)
 #   - /usr/local/sbin/ubuntu-to-android (ufshc-safe boot partition check for USB-booted Ubuntu)
-#   - /etc/firefox/policies/policies.json (RAM cache + 60s sessionstore)
+#   - /etc/firefox/policies/policies.json (RAM cache, 60s sessionstore, touch UI density, GTK4 file picker)
 #   - /etc/systemd/journald.conf.d/20-gts9wifi-sdcard.conf (5m journal sync + rate limit)
-#   - GNOME 50/51-ready backend lookup in gnome-gts9wifi & fingerprint overlay
-#   - OLED grayscale font antialiasing & fixed dock favorites gschema overrides
+#   - /etc/UPower/UPower.conf.d/90-gts9wifi-critical-battery.conf (clean 5% power-off for USB/SD safety)
+#   - /usr/lib/systemd/system-sleep/90-gts9wifi-sync (pre-suspend filesystem sync)
+#   - /etc/default/apport & /etc/apt/apt.conf.d/20auto-upgrades (disable crash popups & background apt stalls)
+#   - /usr/libexec/gts9wifi-haptic & /usr/libexec/gts9wifi-power-key (haptics + Power+VolDown screenshots)
+#   - Tab9 Extras tablet pack (Extra Dim, S Pen Touch Lock & rotation lock, Edge Back/Forward, Auto 60 Hz,
+#     Keep Awake, Auto-maximize, Quick Settings menu, Live Battery/Drive status & gts9wifi-doctor UI)
+#   - Touch-friendly GTK3/GTK4 scrollbar & headerbar CSS, OLED dark + auto-hide dock gschema defaults
 #   - /etc/fstab rootfs mount options (noatime,lazytime; default 5s commit) + fstrim.timer
 #   - Tabula OSK (Android/Gboard-style GNOME 50 keyboard + helper at /usr/local/bin/gts9wifi-install-tabula-osk)
 #
@@ -45,7 +50,7 @@ install_osk=1
 with_typing_booster=0
 
 usage() {
-	sed -n '2,36p' "$0" | sed 's/^# \{0,1\}//'
+	sed -n '2,41p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 while [ $# -gt 0 ]; do
@@ -65,17 +70,31 @@ done
 FILES=(
 	"0755|device/usr/bin/gts9wifi-doctor|/usr/bin/gts9wifi-doctor"
 	"0644|device/etc/apt/preferences.d/gts9wifi-sensors|/etc/apt/preferences.d/gts9wifi-sensors"
+	"0644|device/etc/apt/apt.conf.d/20auto-upgrades|/etc/apt/apt.conf.d/20auto-upgrades"
+	"0644|device/etc/default/apport|/etc/default/apport"
+	"0644|device/etc/UPower/UPower.conf.d/90-gts9wifi-critical-battery.conf|/etc/UPower/UPower.conf.d/90-gts9wifi-critical-battery.conf"
 	"0644|device/etc/environment.d/61-gts9wifi-gsk.conf|/etc/environment.d/61-gts9wifi-gsk.conf"
+	"0644|device/etc/skel/.config/gtk-3.0/gtk.css|/etc/skel/.config/gtk-3.0/gtk.css"
+	"0644|device/etc/skel/.config/gtk-4.0/gtk.css|/etc/skel/.config/gtk-4.0/gtk.css"
 	"0755|device/usr/libexec/gts9wifi-power-profile|/usr/libexec/gts9wifi-power-profile"
+	"0755|device/usr/libexec/gts9wifi-power-key|/usr/libexec/gts9wifi-power-key"
+	"0755|device/usr/libexec/gts9wifi-haptic|/usr/libexec/gts9wifi-haptic"
 	"0755|device/usr/libexec/gts9wifi-usb-gadget|/usr/libexec/gts9wifi-usb-gadget"
+	"0755|device/usr/lib/systemd/system-sleep/90-gts9wifi-sync|/usr/lib/systemd/system-sleep/90-gts9wifi-sync"
 	"0644|device/usr/lib/systemd/user/org.gnome.Shell@.service.d/10-gts9wifi-120hz.conf|/usr/lib/systemd/user/org.gnome.Shell@.service.d/10-gts9wifi-120hz.conf"
 	"0644|device/usr/lib/udev/rules.d/71-gts9wifi-mmc-readahead.rules|/usr/lib/udev/rules.d/71-gts9wifi-mmc-readahead.rules"
+	"0644|device/usr/lib/udev/rules.d/72-gts9wifi-power-key.rules|/usr/lib/udev/rules.d/72-gts9wifi-power-key.rules"
 	"0644|device/usr/lib/udev/rules.d/90-gts9wifi-hide-android.rules|/usr/lib/udev/rules.d/90-gts9wifi-hide-android.rules"
 	"0644|device/etc/firefox/policies/policies.json|/etc/firefox/policies/policies.json"
 	"0644|device/etc/systemd/journald.conf.d/20-gts9wifi-sdcard.conf|/etc/systemd/journald.conf.d/20-gts9wifi-sdcard.conf"
+	"0644|device/usr/share/gnome-shell/extensions/gnome-gts9wifi@tabs9linux/extension.js|/usr/share/gnome-shell/extensions/gnome-gts9wifi@tabs9linux/extension.js"
+	"0644|device/usr/share/gnome-shell/extensions/gnome-gts9wifi@tabs9linux/prefs.js|/usr/share/gnome-shell/extensions/gnome-gts9wifi@tabs9linux/prefs.js"
+	"0644|device/usr/share/gnome-shell/extensions/gnome-gts9wifi@tabs9linux/haptic.js|/usr/share/gnome-shell/extensions/gnome-gts9wifi@tabs9linux/haptic.js"
+	"0644|device/usr/share/gnome-shell/extensions/gnome-gts9wifi@tabs9linux/tabletPolish.js|/usr/share/gnome-shell/extensions/gnome-gts9wifi@tabs9linux/tabletPolish.js"
 	"0644|device/usr/share/gnome-shell/extensions/gnome-gts9wifi@tabs9linux/oskFocus.js|/usr/share/gnome-shell/extensions/gnome-gts9wifi@tabs9linux/oskFocus.js"
 	"0644|device/usr/share/gnome-shell/extensions/gnome-gts9wifi@tabs9linux/touchRightClick.js|/usr/share/gnome-shell/extensions/gnome-gts9wifi@tabs9linux/touchRightClick.js"
 	"0644|device/usr/share/gnome-shell/extensions/gts9wifi-fingerprint-overlay@tabs9linux/extension.js|/usr/share/gnome-shell/extensions/gts9wifi-fingerprint-overlay@tabs9linux/extension.js"
+	"0644|device/usr/share/glib-2.0/schemas/org.gnome.shell.extensions.gts9wifi.gschema.xml|/usr/share/glib-2.0/schemas/org.gnome.shell.extensions.gts9wifi.gschema.xml"
 	"0644|device/usr/share/glib-2.0/schemas/98-gts9wifi-device.gschema.override|/usr/share/glib-2.0/schemas/98-gts9wifi-device.gschema.override"
 	"0644|dualboot/99-gts9wifi-android.gschema.override|/usr/share/glib-2.0/schemas/99-gts9wifi-android.gschema.override"
 	"0755|dualboot/ubuntu-to-android|/usr/local/sbin/ubuntu-to-android"
@@ -250,7 +269,8 @@ if [ "$target_root" = "/" ]; then
 	if command -v udevadm >/dev/null 2>&1; then
 		udevadm control --reload-rules 2>/dev/null || true
 		udevadm trigger --subsystem-match=block --action=change 2>/dev/null || true
-		echo "== Reloaded udev block rules (bfq + 256 KiB readahead)"
+		udevadm trigger --subsystem-match=input --action=change 2>/dev/null || true
+		echo "== Reloaded udev block & input rules (bfq, USB safety, haptics, VolDown)"
 	fi
 	mount -o remount,noatime,lazytime / 2>/dev/null || true
 	if command -v systemctl >/dev/null 2>&1; then
@@ -259,15 +279,26 @@ if [ "$target_root" = "/" ]; then
 			echo "== Restarted gts9wifi-power-profile.service"
 		fi
 		systemctl restart systemd-journald.service 2>/dev/null || true
+		systemctl restart upower.service 2>/dev/null || true
 		systemctl enable --now fstrim.timer >/dev/null 2>&1 || true
 		systemctl disable --now fwupd-refresh.timer >/dev/null 2>&1 || true
 	fi
-	if [ "$install_osk" -eq 1 ]; then
-		desk_user=${SUDO_USER:-ubuntu}
-		if [ "$desk_user" = root ] || ! id "$desk_user" >/dev/null 2>&1; then
-			desk_user=$(awk -F: '$3 >= 1000 && $3 < 65534 { print $1; exit }' /etc/passwd || true)
+	desk_user=${SUDO_USER:-ubuntu}
+	if [ "$desk_user" = root ] || ! id "$desk_user" >/dev/null 2>&1; then
+		desk_user=$(awk -F: '$3 >= 1000 && $3 < 65534 { print $1; exit }' /etc/passwd || true)
+	fi
+	if [ -n "$desk_user" ] && id "$desk_user" >/dev/null 2>&1; then
+		desk_home=$(getent passwd "$desk_user" | cut -d: -f6)
+		if [ -n "$desk_home" ] && [ -d "$desk_home" ]; then
+			for gtk_dir in gtk-3.0 gtk-4.0; do
+				if [ ! -e "$desk_home/.config/$gtk_dir/gtk.css" ] && [ -f "/etc/skel/.config/$gtk_dir/gtk.css" ]; then
+					install -d -o "$desk_user" -g "$desk_user" -m 0755 "$desk_home/.config/$gtk_dir"
+					install -o "$desk_user" -g "$desk_user" -m 0644 "/etc/skel/.config/$gtk_dir/gtk.css" "$desk_home/.config/$gtk_dir/gtk.css"
+					echo "  seeded touch CSS:  $desk_home/.config/$gtk_dir/gtk.css"
+				fi
+			done
 		fi
-		if [ -n "$desk_user" ] && id "$desk_user" >/dev/null 2>&1; then
+		if [ "$install_osk" -eq 1 ]; then
 			if [ "$with_typing_booster" -eq 1 ] && ! dpkg -s ibus-typing-booster >/dev/null 2>&1; then
 				echo "== Installing ibus-typing-booster"
 				apt-get update -qq && apt-get install -y ibus-typing-booster || \
@@ -295,6 +326,6 @@ if [ "$target_root" = "/" ]; then
 		fi
 	fi
 	echo ""
-	echo "Done! Log out and back in (or reboot) for 120 Hz GNOME Shell pacing, OLED fonts, Firefox cache, and Tabula OSK changes."
+	echo "Done! Log out and back in (or reboot) for 120 Hz GNOME Shell pacing, Tab9 Extras tablet pack, OLED defaults, and Tabula OSK."
 	echo "Run 'gts9wifi-doctor --report' to verify all hardware subsystems."
 fi

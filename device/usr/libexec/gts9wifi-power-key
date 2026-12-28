@@ -29,31 +29,46 @@
 # instead stalled: the panel goes dark at once, GNOME's lock animation never
 # finishes on it, and gnome-shell's delay inhibitor ran into logind's 5 s
 # timeout on every suspend.
+import datetime
 import os
+from pathlib import Path
 import struct
+import subprocess
 import sys
 import time
 
 from gi.repository import Gio, GLib
 
 EVENT = struct.Struct('llHHi')
-EV_KEY, KEY_POWER = 1, 116
+EV_KEY, KEY_VOLUMEDOWN, KEY_POWER = 1, 114, 116
 LONG_MS = 700
 LOCK_WAIT_MS = 2000
 WAKE_GRACE_MS = 1000
+SCREENSHOT_COMBO_MS = 250
+HAPTIC_BIN = '/usr/libexec/gts9wifi-haptic'
 
 
-def find_device():
+def find_devices():
+    pwr_dev = None
+    vol_devs = []
     for name in sorted(os.listdir('/sys/class/input')):
         if not name.startswith('event'):
             continue
         try:
             with open(f'/sys/class/input/{name}/device/name') as f:
-                if f.read().strip() == 'pmic_pwrkey':
-                    return f'/dev/input/{name}'
+                dev_name = f.read().strip()
         except OSError:
-            pass
-    return None
+            continue
+        path = f'/dev/input/{name}'
+        if dev_name == 'pmic_pwrkey':
+            pwr_dev = path
+        elif dev_name in ('pmic_resin', 'gpio-keys', 'gpio_keys'):
+            vol_devs.append(path)
+    return pwr_dev, vol_devs
+
+
+def find_device():
+    return find_devices()[0]
 
 
 def pwrkey_irq():
@@ -78,9 +93,29 @@ def read(path):
         return None
 
 
+def haptic_buzz(duration_ms=24, strength=50000):
+    if os.path.exists(HAPTIC_BIN):
+        try:
+            subprocess.Popen(
+                [HAPTIC_BIN, str(duration_ms), str(strength)],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+        except OSError:
+            pass
+
+
 class PowerKey:
-    def __init__(self, dev):
+    def __init__(self, dev, vol_devs=()):
         self.fd = os.open(dev, os.O_RDONLY | os.O_NONBLOCK)
+        self.vol_fds = []
+        for vdev in vol_devs:
+            try:
+                vfd = os.open(vdev, os.O_RDONLY | os.O_NONBLOCK)
+                self.vol_fds.append(vfd)
+                GLib.unix_fd_add_full(GLib.PRIORITY_DEFAULT, vfd,
+                                      GLib.IOCondition.IN, self.on_input)
+            except OSError:
+                pass
         self.irq = pwrkey_irq()
         self.asleep = asleep()
         self.timer = 0
@@ -88,6 +123,10 @@ class PowerKey:
         self.lock_wait = 0
         self.sleeping = False
         self.resumed = 0.0
+        self.pwr_down = False
+        self.pwr_down_at = 0.0
+        self.vol_down = False
+        self.vol_down_at = 0.0
         self.screensaver_settings = Gio.Settings.new('org.gnome.desktop.screensaver')
         self.system = Gio.bus_get_sync(Gio.BusType.SYSTEM)
         self.session = Gio.bus_get_sync(Gio.BusType.SESSION)
@@ -147,14 +186,38 @@ class PowerKey:
             return True
         for off in range(0, len(data) - EVENT.size + 1, EVENT.size):
             _, _, etype, code, value = EVENT.unpack_from(data, off)
-            if etype == EV_KEY and code == KEY_POWER:
+            if etype != EV_KEY:
+                continue
+            if code == KEY_VOLUMEDOWN:
+                if value == 1:
+                    self.vol_down_pressed()
+                elif value == 0:
+                    self.vol_down = False
+            elif code == KEY_POWER:
                 if value == 1:
                     self.pressed()
                 elif value == 0:
                     self.released()
         return True
 
+    def vol_down_pressed(self):
+        now = time.monotonic()
+        self.vol_down = True
+        self.vol_down_at = now
+        if self.pwr_down and (now - self.pwr_down_at) <= SCREENSHOT_COMBO_MS / 1000:
+            self.cancel()
+            self.ignore_release = True
+            self.take_screenshot()
+
     def pressed(self):
+        now = time.monotonic()
+        self.pwr_down = True
+        self.pwr_down_at = now
+        if self.vol_down and (now - self.vol_down_at) <= SCREENSHOT_COMBO_MS / 1000:
+            self.cancel()
+            self.ignore_release = True
+            self.take_screenshot()
+            return
         if self.lock_wait:
             # Pressed again before the tablet went to sleep: stay awake.
             print('press during lock: suspend cancelled', file=sys.stderr, flush=True)
@@ -170,12 +233,30 @@ class PowerKey:
         self.timer = GLib.timeout_add(LONG_MS, self.long_press)
 
     def released(self):
+        self.pwr_down = False
         if self.ignore_release:
             self.ignore_release = False
             return
         if self.timer:
             self.cancel()
             self.lock_then_suspend()
+
+    def take_screenshot(self):
+        if self.display_off or self.sleeping:
+            return
+        haptic_buzz(24, 50000)
+        out_dir = Path.home() / 'Pictures' / 'Screenshots'
+        try:
+            out_dir.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            out_dir = Path('/tmp')
+        stamp = datetime.datetime.now().strftime('%Y-%m-%d_%H-%M-%S')
+        target = str(out_dir / f'Screenshot-{stamp}.png')
+        self.call(
+            self.session, 'org.gnome.Shell.Screenshot',
+            '/org/gnome/Shell/Screenshot', 'org.gnome.Shell.Screenshot',
+            'Screenshot', GLib.Variant('(bbs)', (False, True, target)),
+        )
 
     def screensaver(self, method, args=None):
         return self.session.call_sync(
@@ -246,11 +327,11 @@ class PowerKey:
 
 
 def main():
-    dev = find_device()
+    dev, vol_devs = find_devices()
     if dev is None:
         print('pmic_pwrkey input device not found', file=sys.stderr)
         return 1
-    PowerKey(dev)
+    PowerKey(dev, vol_devs)
     GLib.MainLoop().run()
     return 0
 

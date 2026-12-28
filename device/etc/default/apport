@@ -1,0 +1,2 @@
+# Disable Ubuntu's Apport crash-report popups on the tablet.
+enabled=0

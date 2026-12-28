@@ -105,14 +105,36 @@ class TestApplyDeviceUpdates(unittest.TestCase):
             self.assertEqual(stat.S_IMODE(osk.stat().st_mode), 0o755)
             self.assertIn("tabula-osk@besho-sho", osk.read_text(encoding="utf-8"))
 
+            upower = (root / "etc/UPower/UPower.conf.d/90-gts9wifi-critical-battery.conf").read_text(encoding="utf-8")
+            self.assertIn("PercentageAction=5", upower)
+            self.assertIn("CriticalPowerAction=PowerOff", upower)
+
+            sync_hook = root / "usr/lib/systemd/system-sleep/90-gts9wifi-sync"
+            self.assertTrue(sync_hook.is_file())
+            self.assertEqual(stat.S_IMODE(sync_hook.stat().st_mode), 0o755)
+
+            haptic = root / "usr/libexec/gts9wifi-haptic"
+            self.assertTrue(haptic.is_file())
+            self.assertEqual(stat.S_IMODE(haptic.stat().st_mode), 0o755)
+
+            self.assertEqual((root / "etc/default/apport").read_text(encoding="utf-8").strip().splitlines()[-1], "enabled=0")
+            self.assertIn('Unattended-Upgrade "0"', (root / "etc/apt/apt.conf.d/20auto-upgrades").read_text(encoding="utf-8"))
+            self.assertIn("min-width: 14px", (root / "etc/skel/.config/gtk-4.0/gtk.css").read_text(encoding="utf-8"))
+            self.assertIn("ExtraDim", (root / "usr/share/gnome-shell/extensions/gnome-gts9wifi@tabs9linux/tabletPolish.js").read_text(encoding="utf-8"))
+            self.assertIn("extra-dim-enabled", (root / "usr/share/glib-2.0/schemas/org.gnome.shell.extensions.gts9wifi.gschema.xml").read_text(encoding="utf-8"))
+
             ff = (root / "etc/firefox/policies/policies.json").read_text(encoding="utf-8")
             self.assertIn("browser.cache.disk.enable", ff)
+            self.assertIn("browser.uidensity", ff)
+            self.assertIn("widget.use-xdg-desktop-portal.file-picker", ff)
 
             jd = (root / "etc/systemd/journald.conf.d/20-gts9wifi-sdcard.conf").read_text(encoding="utf-8")
             self.assertIn("SyncIntervalSec=5m", jd)
 
             gschema = (root / "usr/share/glib-2.0/schemas/98-gts9wifi-device.gschema.override").read_text(encoding="utf-8")
             self.assertIn("font-antialiasing='grayscale'", gschema)
+            self.assertIn("color-scheme='prefer-dark'", gschema)
+            self.assertIn("dock-fixed=false", gschema)
 
             gsk = (root / "etc/environment.d/61-gts9wifi-gsk.conf").read_text(encoding="utf-8")
             self.assertIn("GSK_RENDERER=vulkan", gsk)

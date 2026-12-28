@@ -1,47 +1,74 @@
 // SPDX-License-Identifier: MIT
 //
-// All of this extension's UI is its settings page (prefs.js), which is where
-// the device-specific controls live.  There is deliberately no panel or Quick
-// Settings presence: these are set-once controls rather than something worth
-// toggling from the top bar, and on a tablet a stray panel toggle is easy to
-// hit by accident.
-//
-// The extension also has to be enabled for its settings page to be reachable
-// from the Extensions app.  At runtime it helps the on-screen keyboard:
-// oskFocus.js opens it for touch-focused text fields of Chromium-based apps,
-// keyboardButton.js adds a floating button for apps that never ask for it.
-// sleepWarning.js keeps gsd-power's "Automatic suspend" warning from
-// lighting the dark screen (which kept the tablet from ever suspending).
+// Tab9 Extras extension for Galaxy Tab S9 Wi-Fi (SM-X710) Linux ports.
+// Coordinates device controls, OSK helpers, touch right-click, sleep-warning
+// suppression, and tablet polish modules (Extra Dim, S Pen Touch Lock,
+// edge gestures, S Pen rotation lock, auto 60/120 Hz, Keep Awake,
+// Auto Maximize, and Quick Settings controls).
 
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
 import {KeyboardButton} from './keyboardButton.js';
 import {OskFocus} from './oskFocus.js';
 import {SleepWarning} from './sleepWarning.js';
+import {
+    AutoMaximize,
+    AutoRefreshRate,
+    EdgeGestures,
+    ExtraDim,
+    KeepAwake,
+    SpenRotationLock,
+    Tab9QuickSettings,
+    TouchLock,
+} from './tabletPolish.js';
 import {TouchRightClick} from './touchRightClick.js';
 
 export default class Gts9wifiExtension extends Extension {
     enable() {
         const settings = this.getSettings();
         this._oskFocus = new OskFocus();
-        this._oskFocus.enable();
         this._keyboardButton = new KeyboardButton(settings);
-        this._keyboardButton.enable();
         this._touchRightClick = new TouchRightClick(settings,
             (x, y) => this._keyboardButton?.containsPoint(x, y) ?? false);
-        this._touchRightClick.enable();
         this._sleepWarning = new SleepWarning();
-        this._sleepWarning.enable();
+        this._tabletModules = [
+            this._oskFocus,
+            this._keyboardButton,
+            this._touchRightClick,
+            this._sleepWarning,
+            new ExtraDim(settings),
+            new TouchLock(settings),
+            new EdgeGestures(settings),
+            new SpenRotationLock(settings),
+            new AutoRefreshRate(settings),
+            new KeepAwake(settings),
+            new AutoMaximize(settings),
+            new Tab9QuickSettings(settings),
+        ];
+
+        for (const mod of this._tabletModules) {
+            try {
+                mod.enable();
+            } catch (e) {
+                console.error(`gnome-gts9wifi: module enable failed: ${e.message}`);
+            }
+        }
     }
 
     disable() {
-        this._sleepWarning?.disable();
+        if (this._tabletModules) {
+            for (let i = this._tabletModules.length - 1; i >= 0; i--) {
+                try {
+                    this._tabletModules[i].disable();
+                } catch (e) {
+                    console.error(`gnome-gts9wifi: module disable failed: ${e.message}`);
+                }
+            }
+        }
+        this._tabletModules = null;
         this._sleepWarning = null;
-        this._touchRightClick?.disable();
         this._touchRightClick = null;
-        this._keyboardButton?.disable();
         this._keyboardButton = null;
-        this._oskFocus?.disable();
         this._oskFocus = null;
     }
 }

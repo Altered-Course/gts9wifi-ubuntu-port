@@ -21,8 +21,23 @@ download-updates-notify=false
 
 # The Tab S9 uses a Pentile OLED subpixel layout where RGB subpixel
 # antialiasing introduces subtle color fringing; grayscale is crisper.
+# Prefer dark style by default for OLED contrast and power savings.
 [org.gnome.desktop.interface]
 font-antialiasing='grayscale'
+color-scheme='prefer-dark'
 
 [org.gnome.desktop.interface:ubuntu]
 font-antialiasing='grayscale'
+color-scheme='prefer-dark'
+
+# Auto-hide the dock and disable panel mode by default to maximize the 11"
+# OLED canvas and avoid static burn-in (user can change in Ubuntu Desktop settings).
+[org.gnome.shell.extensions.dash-to-dock]
+dock-fixed=false
+intellihide=true
+extend-height=false
+
+[org.gnome.shell.extensions.dash-to-dock:ubuntu]
+dock-fixed=false
+intellihide=true
+extend-height=false

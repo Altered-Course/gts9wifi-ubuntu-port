@@ -52,6 +52,18 @@
       "browser.sessionstore.interval": {
         "Value": 60000,
         "Status": "default"
+      },
+      "browser.uidensity": {
+        "Value": 2,
+        "Status": "default"
+      },
+      "widget.use-xdg-desktop-portal.file-picker": {
+        "Value": 1,
+        "Status": "default"
+      },
+      "apz.gtk.kinetic_scroll.enabled": {
+        "Value": true,
+        "Status": "default"
       }
     }
   }

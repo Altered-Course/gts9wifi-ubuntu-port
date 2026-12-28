@@ -18,6 +18,7 @@ import GLib from 'gi://GLib';
 import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
+import {triggerHaptic} from './haptic.js';
 import {TouchRightClickRecognizer} from './touchRightClickLogic.js';
 
 const FINGERPRINT_ACTIVE_LEASE = '/run/gts9wifi-fingerprint/active';
@@ -153,6 +154,13 @@ export class TouchRightClick {
         });
     }
 
+    _haptic() {
+        try {
+            if (this._settings.get_boolean('touch-right-click-haptics'))
+                triggerHaptic(18, 42000);
+        } catch {}
+    }
+
     _isTouchscreenEvent(event) {
         const device = event.get_device?.();
         if (!device)
@@ -228,8 +236,10 @@ export class TouchRightClick {
                     if (Main.sessionMode.isLocked || Main.sessionMode.isGreeter)
                         return GLib.SOURCE_REMOVE;
                     const armed = this._recognizer.onLongPressTimeout(targetSlot);
-                    if (armed.action === 'long-press-armed')
+                    if (armed.action === 'long-press-armed') {
                         this._showRipple(armed.x, armed.y);
+                        this._haptic();
+                    }
                     return GLib.SOURCE_REMOVE;
                 });
             return;
@@ -242,8 +252,10 @@ export class TouchRightClick {
 
         if (result.action === 'right-click') {
             this._cancelLongPress();
-            if (result.reason === 'two-finger-tap')
+            if (result.reason === 'two-finger-tap') {
                 this._showRipple(result.x, result.y);
+                this._haptic();
+            }
             this._scheduleRightClick(result.x, result.y);
         }
     }
