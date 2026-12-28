@@ -308,6 +308,11 @@ if [ "$target_root" = "/" ]; then
 		systemctl enable --now fstrim.timer >/dev/null 2>&1 || true
 		systemctl disable --now fwupd-refresh.timer >/dev/null 2>&1 || true
 	fi
+	root_src=$(findmnt -no SOURCE / 2>/dev/null || true)
+	root_pk=$(lsblk -no PKNAME "$root_src" 2>/dev/null | head -1 || true)
+	if [ -n "$root_pk" ] && readlink -f "/sys/block/$root_pk" 2>/dev/null | grep -q '/usb'; then
+		/usr/libexec/gts9wifi-usb-gadget || true
+	fi
 	desk_user=${SUDO_USER:-ubuntu}
 	if [ "$desk_user" = root ] || ! id "$desk_user" >/dev/null 2>&1; then
 		desk_user=$(awk -F: '$3 >= 1000 && $3 < 65534 { print $1; exit }' /etc/passwd || true)

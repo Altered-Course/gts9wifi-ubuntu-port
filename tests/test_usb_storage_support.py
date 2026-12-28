@@ -48,6 +48,9 @@ class TestUsbStorageSupport(unittest.TestCase):
             (usb_dev / "power").mkdir()
             pwr = usb_dev / "power/control"
             pwr.write_text("auto\n", encoding="utf-8")
+            persist = usb_dev / "power/persist"
+            persist.write_text("0\n", encoding="utf-8")
+            fake_run = td_path / "run"
 
             def mk_tool(name: str, body: str):
                 p = fake_bin / name
@@ -63,10 +66,15 @@ class TestUsbStorageSupport(unittest.TestCase):
 
             env = dict(os.environ)
             env["PATH"] = f"{fake_bin}:{env.get('PATH', '')}"
+            env["GTS9W_RUN_DIR"] = str(fake_run)
             res = subprocess.run(["sh", str(gadget)], env=env, capture_output=True, text=True)
             self.assertEqual(res.returncode, 0, res.stderr)
             self.assertIn("root is on USB (/dev/sdg3)", res.stdout)
             self.assertEqual(pwr.read_text(encoding="utf-8").strip(), "on")
+            self.assertEqual(persist.read_text(encoding="utf-8").strip(), "1")
+            sleep_conf = fake_run / "systemd/sleep.conf.d/90-gts9wifi-usb-root.conf"
+            self.assertTrue(sleep_conf.is_file())
+            self.assertIn("AllowSuspend=no", sleep_conf.read_text(encoding="utf-8"))
 
     def test_write_ubuntu_drive_help_and_safety_guards(self):
         script = REPO / "scripts/write-ubuntu-drive.sh"

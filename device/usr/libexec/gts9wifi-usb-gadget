@@ -38,18 +38,39 @@ disable_usb_root_autosuspend() {
     done
     _p=${USB_ROOT_SYS:-}
     while [ -n "$_p" ] && [ "$_p" != "/" ] && [ "$_p" != "/sys" ]; do
-        if [ -f "$_p/idVendor" ] && [ -w "$_p/power/control" ]; then
-            echo on > "$_p/power/control" 2>/dev/null || true
+        if [ -f "$_p/idVendor" ]; then
+            [ -w "$_p/power/control" ] && echo on > "$_p/power/control" 2>/dev/null || true
+            [ -w "$_p/power/persist" ] && echo 1 > "$_p/power/persist" 2>/dev/null || true
         fi
         _p=${_p%/*}
     done
+}
+
+disable_usb_root_deep_suspend() {
+    # Deep suspend (mem) cuts USB-C OTG VBUS / resets the DWC3 host controller
+    # on SM8550+SM5714, detaching a USB-hosted root filesystem on resume.
+    # Place a runtime-only drop-in in /run so microSD boots stay unaffected and
+    # USB boots lock & turn off the OLED screen instead of suspending.
+    _run_dir=${GTS9W_RUN_DIR:-/run}
+    _conf_dir="$_run_dir/systemd/sleep.conf.d"
+    mkdir -p "$_conf_dir" 2>/dev/null || return 0
+    cat > "$_conf_dir/90-gts9wifi-usb-root.conf" <<'EOF'
+# Generated at boot by gts9wifi-usb-gadget while / is hosted on a USB drive.
+# Prevents deep suspend from dropping USB-C power to the live root filesystem.
+[Sleep]
+AllowSuspend=no
+AllowHibernation=no
+AllowSuspendThenHibernate=no
+AllowHybridSleep=no
+EOF
 }
 
 USB_ROOT_SRC=""
 USB_ROOT_SYS=""
 if is_usb_root; then
     disable_usb_root_autosuspend
-    echo "gts9wifi-usb-gadget: root is on USB ($USB_ROOT_SRC); skipping peripheral gadget and disabling USB root autosuspend"
+    disable_usb_root_deep_suspend
+    echo "gts9wifi-usb-gadget: root is on USB ($USB_ROOT_SRC); skipping peripheral gadget, disabling USB root autosuspend, and disabling deep suspend (OLED blanking only)"
     exit 0
 fi
 

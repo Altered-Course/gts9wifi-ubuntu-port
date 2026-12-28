@@ -960,6 +960,28 @@ export class DoubleTapTopBarSleep {
         return Clutter.EVENT_PROPAGATE;
     }
 
+    _blankDisplay() {
+        try {
+            Gio.DBus.session.call(
+                'org.gnome.Mutter.DisplayConfig',
+                '/org/gnome/Mutter/DisplayConfig',
+                'org.freedesktop.DBus.Properties',
+                'Set',
+                new GLib.Variant('(ssv)', [
+                    'org.gnome.Mutter.DisplayConfig',
+                    'PowerSaveMode',
+                    new GLib.Variant('i', 3),
+                ]),
+                null,
+                Gio.DBusCallFlags.NONE,
+                2000,
+                null,
+                () => {});
+        } catch (e) {
+            console.error(`GTS9WIFI display blank failed: ${e.message}`);
+        }
+    }
+
     _suspendNow() {
         try {
             Gio.DBus.system.call(
@@ -972,9 +994,17 @@ export class DoubleTapTopBarSleep {
                 Gio.DBusCallFlags.NONE,
                 3000,
                 null,
-                () => {});
+                (conn, res) => {
+                    try {
+                        conn.call_finish(res);
+                    } catch {
+                        // Suspend disabled (e.g. USB-root boot): blank OLED instead.
+                        this._blankDisplay();
+                    }
+                });
         } catch (e) {
             console.error(`GTS9WIFI double-tap sleep failed: ${e.message}`);
+            this._blankDisplay();
         }
     }
 

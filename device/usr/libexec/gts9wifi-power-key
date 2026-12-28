@@ -227,6 +227,8 @@ class PowerKey:
             self.ignore_release = True
             return
         if self.woke_by_this_key():
+            if self.display_off and not self.sleeping:
+                self.set_display_power(0)
             print('wake press dropped', file=sys.stderr, flush=True)
             self.ignore_release = True
             return
@@ -311,11 +313,33 @@ class PowerKey:
         self.suspend()
         return False
 
+    def set_display_power(self, mode):
+        self.call(
+            self.session, 'org.gnome.Mutter.DisplayConfig',
+            '/org/gnome/Mutter/DisplayConfig',
+            'org.freedesktop.DBus.Properties', 'Set',
+            GLib.Variant('(ssv)', (
+                'org.gnome.Mutter.DisplayConfig',
+                'PowerSaveMode',
+                GLib.Variant('i', mode),
+            )),
+        )
+
     def suspend(self):
-        self.call(self.system, 'org.freedesktop.login1',
-                  '/org/freedesktop/login1',
-                  'org.freedesktop.login1.Manager', 'Suspend',
-                  GLib.Variant('(b)', (False,)))
+        def on_suspend_done(bus, res):
+            try:
+                bus.call_finish(res)
+            except GLib.Error as e:
+                print(f'Suspend unavailable ({e.message}); blanking display',
+                      file=sys.stderr, flush=True)
+                self.set_display_power(3)
+
+        self.system.call(
+            'org.freedesktop.login1', '/org/freedesktop/login1',
+            'org.freedesktop.login1.Manager', 'Suspend',
+            GLib.Variant('(b)', (False,)), None,
+            Gio.DBusCallFlags.NONE, -1, None, on_suspend_done,
+        )
 
     def long_press(self):
         self.timer = 0
