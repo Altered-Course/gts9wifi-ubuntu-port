@@ -10,6 +10,7 @@
 #   --version TAG          Install a specific release tag (default: latest)
 #   --with-typing-booster  Also install ibus-typing-booster via apt and enable it
 #   --keep-floating-btn    Keep Tab9 Extras' floating keyboard button enabled
+#   --keep-qs-tile         Keep Tabula OSK's Quick Settings tile (hidden by default)
 #   --uninstall            Uninstall Tabula OSK and re-enable Tab9 Extras' button
 #   --dry-run              Print planned actions without changing anything
 #   -h, --help             Show this help
@@ -21,11 +22,12 @@ VERSION="latest"
 WITH_TB=0
 SKIP_APT=0
 KEEP_BTN=0
+KEEP_QS_TILE=0
 UNINSTALL=0
 DRY_RUN=0
 
 usage() {
-	sed -n '3,15p' "$0" | sed 's/^# \{0,1\}//'
+	sed -n '3,16p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 while [ $# -gt 0 ]; do
@@ -34,6 +36,7 @@ while [ $# -gt 0 ]; do
 		--with-typing-booster) WITH_TB=1; shift ;;
 		--skip-apt) SKIP_APT=1; shift ;;
 		--keep-floating-btn) KEEP_BTN=1; shift ;;
+		--keep-qs-tile) KEEP_QS_TILE=1; shift ;;
 		--uninstall) UNINSTALL=1; shift ;;
 		--dry-run) DRY_RUN=1; shift ;;
 		-h|--help) usage; exit 0 ;;
@@ -92,6 +95,15 @@ run curl -fSL "$URL" -o "$zip"
 
 echo "== Installing GNOME Shell extension ($UUID)"
 run gnome-extensions install --force "$zip"
+
+if [ "$KEEP_QS_TILE" -eq 0 ]; then
+	if [ "$DRY_RUN" -eq 1 ]; then
+		echo "  [dry-run] disable Tabula OSK Quick Settings tile in $EXT_DIR/extension.js"
+	elif [ -f "$EXT_DIR/extension.js" ]; then
+		sed -i 's|^\([[:space:]]*\)this\._buildQuickToggle();|\1// this._buildQuickToggle();|' \
+			"$EXT_DIR/extension.js"
+	fi
+fi
 
 if [ "$WITH_TB" -eq 1 ] && [ "$SKIP_APT" -eq 0 ]; then
 	echo "== Installing ibus-typing-booster"

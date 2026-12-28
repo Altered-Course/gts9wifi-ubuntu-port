@@ -132,6 +132,8 @@ class TestUsbStorageSupport(unittest.TestCase):
         res_help = subprocess.run(["bash", str(script), "--help"], capture_output=True, text=True)
         self.assertEqual(res_help.returncode, 0, res_help.stderr)
         self.assertIn("--with-typing-booster", res_help.stdout)
+        self.assertIn("--keep-qs-tile", res_help.stdout)
+        self.assertNotIn("set -euo pipefail", res_help.stdout)
 
         res_dry = subprocess.run(
             ["bash", str(script), "--dry-run", "--with-typing-booster"],
@@ -139,10 +141,18 @@ class TestUsbStorageSupport(unittest.TestCase):
         )
         self.assertEqual(res_dry.returncode, 0, res_dry.stderr)
         self.assertIn("[dry-run] curl", res_dry.stdout)
+        self.assertIn("[dry-run] disable Tabula OSK Quick Settings tile", res_dry.stdout)
         self.assertIn("theme 'material'", res_dry.stdout)
         self.assertIn("layout-variant 'phone'", res_dry.stdout)
         self.assertIn("swipe-typing true", res_dry.stdout)
         self.assertIn("use-typing-booster true", res_dry.stdout)
+
+        res_keep = subprocess.run(
+            ["bash", str(script), "--dry-run", "--keep-qs-tile"],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(res_keep.returncode, 0, res_keep.stderr)
+        self.assertNotIn("disable Tabula OSK Quick Settings tile", res_keep.stdout)
 
     def test_write_ubuntu_drive_strips_btrfs_subvolume_suffix(self):
         text = (REPO / "scripts/write-ubuntu-drive.sh").read_text(encoding="utf-8")
