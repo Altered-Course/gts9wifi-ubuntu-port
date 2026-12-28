@@ -299,7 +299,7 @@ if [ "$target_root" = "/" ]; then
 			systemctl restart gts9wifi-power-profile.service
 			echo "== Restarted gts9wifi-power-profile.service"
 		fi
-		systemctl enable --now gts9wifi-thermal-charge.service >/dev/null 2>&1 || true
+		systemctl enable gts9wifi-thermal-charge.service >/dev/null 2>&1 || true
 		systemctl restart gts9wifi-thermal-charge.service >/dev/null 2>&1 || true
 		systemctl --global enable gts9wifi-bt-autopause.service >/dev/null 2>&1 || true
 		systemctl restart systemd-journald.service 2>/dev/null || true

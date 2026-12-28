@@ -63,7 +63,9 @@ export class ExtraDim {
         this._settings = settings;
         this._overlay = null;
         this._ids = [];
-        this._leasePollId = 0;
+        this._leaseMonitor = null;
+        this._leaseMonitorId = 0;
+        this._leaseDirPollId = 0;
     }
 
     enable() {
@@ -81,7 +83,7 @@ export class ExtraDim {
             } catch {}
         }
         this._ids = [];
-        this._stopLeasePoll();
+        this._stopLeaseWatch();
         this._destroyOverlay();
     }
 
@@ -118,19 +120,54 @@ export class ExtraDim {
         this._overlay.set_size(global.stage.width, global.stage.height);
     }
 
-    _startLeasePoll() {
-        if (this._leasePollId)
+    _attachLeaseMonitor() {
+        if (this._leaseMonitor)
+            return true;
+        const dirPath = GLib.path_get_dirname(FINGERPRINT_ACTIVE_LEASE);
+        if (!GLib.file_test(dirPath, GLib.FileTest.IS_DIR))
+            return false;
+        try {
+            const dir = Gio.File.new_for_path(dirPath);
+            this._leaseMonitor = dir.monitor_directory(Gio.FileMonitorFlags.NONE, null);
+            this._leaseMonitorId = this._leaseMonitor.connect('changed', () => this._applyVisibility());
+            return true;
+        } catch {
+            this._leaseMonitor = null;
+            this._leaseMonitorId = 0;
+            return false;
+        }
+    }
+
+    _startLeaseWatch() {
+        if (this._attachLeaseMonitor() || this._leaseDirPollId)
             return;
-        this._leasePollId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 250, () => {
-            this._applyVisibility();
+        // Runtime dir may appear after boot; wait quietly until we can attach inotify.
+        this._leaseDirPollId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 2, () => {
+            if (this._attachLeaseMonitor()) {
+                this._leaseDirPollId = 0;
+                this._applyVisibility();
+                return GLib.SOURCE_REMOVE;
+            }
             return GLib.SOURCE_CONTINUE;
         });
     }
 
-    _stopLeasePoll() {
-        if (this._leasePollId) {
-            GLib.source_remove(this._leasePollId);
-            this._leasePollId = 0;
+    _stopLeaseWatch() {
+        if (this._leaseDirPollId) {
+            GLib.source_remove(this._leaseDirPollId);
+            this._leaseDirPollId = 0;
+        }
+        if (this._leaseMonitor) {
+            if (this._leaseMonitorId) {
+                try {
+                    this._leaseMonitor.disconnect(this._leaseMonitorId);
+                } catch {}
+                this._leaseMonitorId = 0;
+            }
+            try {
+                this._leaseMonitor.cancel();
+            } catch {}
+            this._leaseMonitor = null;
         }
     }
 
@@ -144,7 +181,7 @@ export class ExtraDim {
     _sync() {
         const enabled = this._settings.get_boolean('extra-dim-enabled');
         if (!enabled) {
-            this._stopLeasePoll();
+            this._stopLeaseWatch();
             this._destroyOverlay();
             return;
         }
@@ -153,7 +190,7 @@ export class ExtraDim {
         const level = Math.min(75, Math.max(10, this._settings.get_int('extra-dim-level')));
         this._overlay.opacity = Math.round((level / 100) * 255);
         this._applyVisibility();
-        this._startLeasePoll();
+        this._startLeaseWatch();
     }
 }
 
@@ -1204,7 +1241,7 @@ class Tab9QuickToggle extends QuickSettings.QuickMenuToggle {
         this.menu.setHeader('computer-symbolic', 'Tab9 Tablet Controls');
         this._buildMenu();
 
-        this.connect('clicked', () => this.menu.open());
+        this.connect('clicked', () => this.menu.toggle());
         this.menu.connect('open-state-changed', (_m, open) => {
             if (open)
                 this._refreshControls();

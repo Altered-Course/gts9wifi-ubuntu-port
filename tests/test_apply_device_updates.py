@@ -140,7 +140,7 @@ class TestApplyDeviceUpdates(unittest.TestCase):
 
             wayland_env = (root / "etc/environment.d/62-gts9wifi-wayland.conf").read_text(encoding="utf-8")
             self.assertIn("ELECTRON_OZONE_PLATFORM_HINT=auto", wayland_env)
-            self.assertIn("QT_QPA_PLATFORM=wayland;xcb", wayland_env)
+            self.assertIn('QT_QPA_PLATFORM="wayland;xcb"', wayland_env)
             self.assertIn("MOZ_ENABLE_WAYLAND=1", wayland_env)
             self.assertIn("SDL_VIDEODRIVER=wayland,x11", wayland_env)
 

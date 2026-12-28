@@ -11,8 +11,7 @@ fast_charge to 1.
 """
 from pathlib import Path
 import signal
-import sys
-import time
+import threading
 
 BATTERY_CANDIDATES = (
     Path("/sys/class/power_supply/sm5714-battery"),
@@ -123,20 +122,17 @@ class ThermalChargeGuard:
 
 def main() -> int:
     guard = ThermalChargeGuard()
-    running = True
+    stop_event = threading.Event()
 
     def stop(*_args):
-        nonlocal running
-        running = False
+        stop_event.set()
 
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
 
-    while running:
+    while not stop_event.is_set():
         _action, delay = guard.step()
-        end = time.monotonic() + delay
-        while running and time.monotonic() < end:
-            time.sleep(min(1.0, max(0.1, end - time.monotonic())))
+        stop_event.wait(delay)
     return 0
 
 
