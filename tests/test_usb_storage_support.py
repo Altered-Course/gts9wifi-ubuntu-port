@@ -115,6 +115,27 @@ class TestUsbStorageSupport(unittest.TestCase):
         self.assertIn("/sys/bus/platform/devices/a600000.usb/power/control", gadget)
         self.assertIn("/sys/bus/platform/devices/88e8000.phy/power/control", gadget)
 
+    def test_install_tabula_osk_syntax_help_and_dry_run(self):
+        script = REPO / "scripts/install-tabula-osk.sh"
+        self.assertTrue(bool(script.stat().st_mode & stat.S_IXUSR))
+        res_syn = subprocess.run(["bash", "-n", str(script)], capture_output=True, text=True)
+        self.assertEqual(res_syn.returncode, 0, res_syn.stderr)
+
+        res_help = subprocess.run(["bash", str(script), "--help"], capture_output=True, text=True)
+        self.assertEqual(res_help.returncode, 0, res_help.stderr)
+        self.assertIn("--with-typing-booster", res_help.stdout)
+
+        res_dry = subprocess.run(
+            ["bash", str(script), "--dry-run", "--with-typing-booster"],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(res_dry.returncode, 0, res_dry.stderr)
+        self.assertIn("[dry-run] curl", res_dry.stdout)
+        self.assertIn("theme 'material'", res_dry.stdout)
+        self.assertIn("layout-variant 'phone'", res_dry.stdout)
+        self.assertIn("swipe-typing true", res_dry.stdout)
+        self.assertIn("use-typing-booster true", res_dry.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()
