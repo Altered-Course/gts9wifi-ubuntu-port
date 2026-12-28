@@ -363,6 +363,7 @@ fi
 install -m 0755 "$repo/dualboot/ubuntu-to-android" "$rootfs/usr/local/sbin/ubuntu-to-android"
 printf '%%sudo ALL=(root) NOPASSWD: /usr/local/sbin/ubuntu-to-android\n' > "$rootfs/etc/sudoers.d/gts9wifi-android"
 chmod 0440 "$rootfs/etc/sudoers.d/gts9wifi-android"
+[ -f "$rootfs/etc/sudoers.d/gts9wifi-recovery" ] && chmod 0440 "$rootfs/etc/sudoers.d/gts9wifi-recovery"
 # One tap from the app grid / dock: no terminal, no password, no confirmation.
 install -m 0755 "$repo/dualboot/gts9wifi-to-android" "$rootfs/usr/local/bin/gts9wifi-to-android"
 install -m 0644 "$repo/dualboot/gts9wifi-android.desktop" "$rootfs/usr/share/applications/gts9wifi-android.desktop"
@@ -381,10 +382,11 @@ for unit in gts9wifi-usb-net.service gts9wifi-device-control.service \
 	gts9wifi-wifi-address.service gts9wifi-wifi-unbind.service gts9wifi-boot-animation.service \
 	gts9wifi-fingerprint-runtime.service gts9wifi-fingerprint-secure.service \
 	gts9wifi-fingerprint-ui.service gts9wifi-zram.service \
-	gts9wifi-power-profile.service fstrim.timer \
+	gts9wifi-power-profile.service gts9wifi-thermal-charge.service fstrim.timer \
 	ssh.service NetworkManager.service; do
 	chroot "$rootfs" systemctl enable "$unit" >/dev/null 2>&1 || echo "  ! could not enable $unit"
 done
+chroot "$rootfs" systemctl --global enable gts9wifi-bt-autopause.service >/dev/null 2>&1 || true
 chroot "$rootfs" systemctl disable fwupd-refresh.timer >/dev/null 2>&1 || true
 
 # mmdebstrap leaves a copy of the build host's resolv.conf behind (here a

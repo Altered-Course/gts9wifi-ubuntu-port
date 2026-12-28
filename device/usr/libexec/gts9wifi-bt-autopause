@@ -1,0 +1,201 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: MIT
+"""Auto-pause MPRIS media and mute speakers when Bluetooth audio disconnects.
+
+Watches BlueZ org.bluez.Device1 PropertiesChanged on the system bus. When an
+audio device (headphones, earbuds, headset, speaker) transitions Connected from
+True to False, pauses every active MPRIS media player on the user session bus
+and mutes the default PipeWire audio sink so audio never blasts out of the
+tablet's four speakers unexpectedly.
+"""
+import shutil
+import signal
+import subprocess
+import sys
+
+try:
+    from gi.repository import Gio, GLib
+except ImportError:  # pragma: no cover - runtime requires python3-gi on Ubuntu desktop
+    Gio = None
+    GLib = None
+
+AUDIO_UUID_PREFIXES = (
+    "0000110b",  # A2DP Audio Sink
+    "0000110a",  # A2DP Audio Source
+    "0000110e",  # AVRCP
+    "0000111e",  # Handsfree
+    "00001108",  # Headset
+    "0000184e",  # LE Audio ASCS
+    "0000184f",  # LE Audio BAA
+    "00001850",  # LE Audio PACS
+)
+AUDIO_ICONS = {"audio-headphones", "audio-headset", "audio-card", "audio-speakers"}
+
+
+def is_audio_bt_device(props: dict) -> bool:
+    icon = str(props.get("Icon", "") or "").lower()
+    if icon in AUDIO_ICONS:
+        return True
+    uuids = props.get("UUIDs") or ()
+    for u in uuids:
+        ul = str(u).lower()
+        if any(ul.startswith(pref) for pref in AUDIO_UUID_PREFIXES):
+            return True
+    return False
+
+
+def pause_mpris_players(session_bus) -> int:
+    paused = 0
+    try:
+        names = session_bus.call_sync(
+            "org.freedesktop.DBus",
+            "/org/freedesktop/DBus",
+            "org.freedesktop.DBus",
+            "ListNames",
+            None,
+            None,
+            Gio.DBusCallFlags.NONE,
+            1500,
+            None,
+        ).unpack()[0]
+    except GLib.Error:
+        return 0
+
+    for name in names:
+        if not name.startswith("org.mpris.MediaPlayer2."):
+            continue
+        try:
+            session_bus.call_sync(
+                name,
+                "/org/mpris/MediaPlayer2",
+                "org.mpris.MediaPlayer2.Player",
+                "Pause",
+                None,
+                None,
+                Gio.DBusCallFlags.NONE,
+                1500,
+                None,
+            )
+            paused += 1
+        except GLib.Error:
+            continue
+    return paused
+
+
+def mute_default_sink() -> bool:
+    wpctl = shutil.which("wpctl")
+    if wpctl:
+        res = subprocess.run(
+            [wpctl, "set-mute", "@DEFAULT_AUDIO_SINK@", "1"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+        if res.returncode == 0:
+            return True
+    pactl = shutil.which("pactl")
+    if pactl:
+        res = subprocess.run(
+            [pactl, "set-sink-mute", "@DEFAULT_SINK@", "1"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+        return res.returncode == 0
+    return False
+
+
+class BtAutoPause:
+    def __init__(self, system_bus, session_bus):
+        self.system_bus = system_bus
+        self.session_bus = session_bus
+        self.connected_audio = set()
+        self._seed_connected()
+
+    def _get_device_props(self, path: str) -> dict:
+        try:
+            res = self.system_bus.call_sync(
+                "org.bluez",
+                path,
+                "org.freedesktop.DBus.Properties",
+                "GetAll",
+                GLib.Variant("(s)", ("org.bluez.Device1",)),
+                None,
+                Gio.DBusCallFlags.NONE,
+                1500,
+                None,
+            )
+            return res.unpack()[0]
+        except GLib.Error:
+            return {}
+
+    def _seed_connected(self):
+        try:
+            objects = self.system_bus.call_sync(
+                "org.bluez",
+                "/",
+                "org.freedesktop.DBus.ObjectManager",
+                "GetManagedObjects",
+                None,
+                None,
+                Gio.DBusCallFlags.NONE,
+                2000,
+                None,
+            ).unpack()[0]
+        except GLib.Error:
+            return
+        for path, ifaces in objects.items():
+            dev = ifaces.get("org.bluez.Device1")
+            if dev and dev.get("Connected") and is_audio_bt_device(dev):
+                self.connected_audio.add(path)
+
+    def on_properties_changed(self, _conn, _sender, path, _iface, _signal, params):
+        iface_name, changed, _invalidated = params.unpack()
+        if iface_name != "org.bluez.Device1" or "Connected" not in changed:
+            return
+        now_connected = bool(changed["Connected"])
+        if now_connected:
+            props = self._get_device_props(path)
+            if is_audio_bt_device(props):
+                self.connected_audio.add(path)
+            return
+
+        was_audio = path in self.connected_audio
+        self.connected_audio.discard(path)
+        if not was_audio:
+            props = self._get_device_props(path)
+            was_audio = is_audio_bt_device(props)
+        if not was_audio:
+            return
+
+        paused = pause_mpris_players(self.session_bus)
+        muted = mute_default_sink()
+        print(
+            f"gts9wifi-bt-autopause: Bluetooth audio disconnected ({path}); "
+            f"paused={paused}, muted_sink={muted}",
+            flush=True,
+        )
+
+
+def main() -> int:
+    system_bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+    session_bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+    watcher = BtAutoPause(system_bus, session_bus)
+    system_bus.signal_subscribe(
+        "org.bluez",
+        "org.freedesktop.DBus.Properties",
+        "PropertiesChanged",
+        None,
+        "org.bluez.Device1",
+        Gio.DBusSignalFlags.NONE,
+        watcher.on_properties_changed,
+    )
+    loop = GLib.MainLoop()
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, loop.quit)
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, loop.quit)
+    loop.run()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

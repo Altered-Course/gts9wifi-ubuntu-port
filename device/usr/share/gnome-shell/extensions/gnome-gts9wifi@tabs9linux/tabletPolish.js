@@ -9,6 +9,8 @@
 //   - AutoRefreshRate     : drop OLED to 60 Hz in Power Saver, restore 120 Hz otherwise
 //   - KeepAwake           : inhibit idle blank/suspend (Caffeine)
 //   - AutoMaximize        : opt-in auto-maximize for new normal windows
+//   - DoubleTapTopBarSleep: double-tap empty top bar space to sleep
+//   - PortraitSplitScreen : portrait top/bottom 50-50 split-screen snap
 //   - Tab9QuickSettings   : single clean QuickMenuToggle inside Quick Settings
 
 import Clutter from 'gi://Clutter';
@@ -782,6 +784,216 @@ export class AutoMaximize {
     }
 }
 
+const DOUBLE_TAP_WINDOW_US = 380_000;
+const DOUBLE_TAP_MAX_DIST_PX = 44;
+const CONFIRM_TIMEOUT_MS = 5000;
+
+export class DoubleTapTopBarSleep {
+    constructor(settings) {
+        this._settings = settings;
+        this._settingsId = 0;
+        this._panelId = 0;
+        this._lastTap = null;
+    }
+
+    enable() {
+        this._settingsId = this._settings.connect('changed::double-tap-topbar-sleep', () => this._sync());
+        this._sync();
+    }
+
+    disable() {
+        if (this._settingsId)
+            this._settings.disconnect(this._settingsId);
+        this._settingsId = 0;
+        this._disconnectPanel();
+    }
+
+    _sync() {
+        if (this._settings.get_boolean('double-tap-topbar-sleep'))
+            this._connectPanel();
+        else
+            this._disconnectPanel();
+    }
+
+    _connectPanel() {
+        if (this._panelId || !Main.panel)
+            return;
+        this._panelId = Main.panel.connect('captured-event', (_panel, event) => this._onPanelEvent(event));
+    }
+
+    _disconnectPanel() {
+        if (this._panelId && Main.panel)
+            Main.panel.disconnect(this._panelId);
+        this._panelId = 0;
+        this._lastTap = null;
+    }
+
+    _isEmptyPanelActor(actor) {
+        return actor === Main.panel ||
+            actor === Main.panel?._leftBox ||
+            actor === Main.panel?._centerBox ||
+            actor === Main.panel?._rightBox;
+    }
+
+    _onPanelEvent(event) {
+        if (Main.sessionMode.isLocked || Main.sessionMode.isGreeter || isFingerprintActive())
+            return Clutter.EVENT_PROPAGATE;
+        if (Main.overview?.visible || Main.panel?.menuManager?.activeMenu) {
+            this._lastTap = null;
+            return Clutter.EVENT_PROPAGATE;
+        }
+        const type = event.type();
+        if (type === Clutter.EventType.BUTTON_PRESS) {
+            if (event.get_button() !== 1 || event.is_pointer_emulated?.())
+                return Clutter.EVENT_PROPAGATE;
+        } else if (type !== Clutter.EventType.TOUCH_BEGIN) {
+            return Clutter.EVENT_PROPAGATE;
+        }
+
+        const source = event.get_source?.();
+        if (!this._isEmptyPanelActor(source)) {
+            this._lastTap = null;
+            return Clutter.EVENT_PROPAGATE;
+        }
+
+        const [x, y] = event.get_coords();
+        const nowUs = GLib.get_monotonic_time();
+        if (this._lastTap &&
+            (nowUs - this._lastTap.timeUs) <= DOUBLE_TAP_WINDOW_US &&
+            Math.hypot(x - this._lastTap.x, y - this._lastTap.y) <= DOUBLE_TAP_MAX_DIST_PX) {
+            this._lastTap = null;
+            this._sleep();
+            return Clutter.EVENT_STOP;
+        }
+
+        this._lastTap = {timeUs: nowUs, x, y};
+        return Clutter.EVENT_PROPAGATE;
+    }
+
+    _sleep() {
+        triggerHaptic(18, 42000);
+        try {
+            Gio.DBus.system.call(
+                'org.freedesktop.login1',
+                '/org/freedesktop/login1',
+                'org.freedesktop.login1.Manager',
+                'Suspend',
+                new GLib.Variant('(b)', [false]),
+                null,
+                Gio.DBusCallFlags.NONE,
+                3000,
+                null,
+                () => {});
+        } catch (e) {
+            console.error(`GTS9WIFI double-tap sleep failed: ${e.message}`);
+        }
+    }
+}
+
+export function snapWindowHalf(win, half) {
+    if (!win || win.get_window_type() !== Meta.WindowType.NORMAL || !win.can_maximize())
+        return false;
+    const monIdx = win.get_monitor();
+    const work = Main.layoutManager.getWorkAreaForMonitor(monIdx);
+    if (!work || work.width <= 0 || work.height <= 0)
+        return false;
+    const topH = Math.floor(work.height / 2);
+    const bottomH = work.height - topH;
+    const y = half === 'top' ? work.y : work.y + topH;
+    const h = half === 'top' ? topH : bottomH;
+    try {
+        if (win.get_maximized?.() !== 0)
+            win.unmaximize(Meta.MaximizeFlags.BOTH);
+        win.move_resize_frame(true, work.x, y, work.width, h);
+        GLib.timeout_add(GLib.PRIORITY_DEFAULT, 80, () => {
+            try {
+                if (win.get_compositor_private?.())
+                    win.move_resize_frame(true, work.x, y, work.width, h);
+            } catch {}
+            return GLib.SOURCE_REMOVE;
+        });
+        return true;
+    } catch (e) {
+        console.error(`GTS9WIFI split snap failed: ${e.message}`);
+        return false;
+    }
+}
+
+export function snapFocusedWindowHalf(half) {
+    let win = global.display.get_focus_window();
+    if (!win || win.get_window_type() !== Meta.WindowType.NORMAL || !win.can_maximize()) {
+        const ws = global.workspace_manager.get_active_workspace();
+        const stacked = global.display.sort_windows_by_stacking(ws.list_windows()).reverse();
+        win = stacked.find(w =>
+            w.get_window_type() === Meta.WindowType.NORMAL &&
+            !w.minimized &&
+            !w.is_skip_taskbar() &&
+            w.can_maximize());
+    }
+    return snapWindowHalf(win, half);
+}
+
+export class PortraitSplitScreen {
+    constructor(settings) {
+        this._settings = settings;
+        this._settingsId = 0;
+        this._grabEndId = 0;
+    }
+
+    enable() {
+        this._settingsId = this._settings.connect('changed::portrait-split-screen', () => this._sync());
+        this._sync();
+    }
+
+    disable() {
+        if (this._settingsId)
+            this._settings.disconnect(this._settingsId);
+        this._settingsId = 0;
+        this._disconnect();
+    }
+
+    _sync() {
+        if (this._settings.get_boolean('portrait-split-screen'))
+            this._connect();
+        else
+            this._disconnect();
+    }
+
+    _connect() {
+        if (this._grabEndId)
+            return;
+        this._grabEndId = global.display.connect('grab-op-end', (_display, win, op) => {
+            if (op !== Meta.GrabOp.MOVING || !win)
+                return;
+            if (win.get_window_type() !== Meta.WindowType.NORMAL || !win.can_maximize())
+                return;
+            const mon = Main.layoutManager.monitors?.[win.get_monitor()];
+            if (!mon || mon.height <= mon.width)
+                return; // Portrait monitors only.
+            const [, py] = global.get_pointer();
+            const bottomZone = Math.max(96, Math.round(mon.height * 0.12));
+            if (py >= mon.y + mon.height - bottomZone) {
+                if (snapWindowHalf(win, 'bottom'))
+                    triggerHaptic(14, 34000);
+            }
+        });
+    }
+
+    _disconnect() {
+        if (this._grabEndId)
+            global.display.disconnect(this._grabEndId);
+        this._grabEndId = 0;
+    }
+}
+
+function spawnDetached(argv) {
+    try {
+        Gio.Subprocess.new(argv, Gio.SubprocessFlags.NONE);
+    } catch (e) {
+        console.error(`GTS9WIFI command failed (${argv.join(' ')}): ${e.message}`);
+    }
+}
+
 const Tab9QuickToggle = GObject.registerClass(
 class Tab9QuickToggle extends QuickSettings.QuickMenuToggle {
     _init(settings) {
@@ -793,6 +1005,8 @@ class Tab9QuickToggle extends QuickSettings.QuickMenuToggle {
         this._settings = settings;
         this._items = new Map();
         this._settingIds = [];
+        this._confirmStates = new Map();
+        this._actionTimers = new Set();
 
         this.menu.setHeader('computer-symbolic', 'Tab9 Tablet Controls');
         this._buildMenu();
@@ -801,6 +1015,8 @@ class Tab9QuickToggle extends QuickSettings.QuickMenuToggle {
         this.menu.connect('open-state-changed', (_m, open) => {
             if (open)
                 this._refreshControls();
+            else
+                this._resetConfirms();
         });
 
         for (const key of ['extra-dim-enabled', 'touch-lock-enabled', 'caffeine-enabled']) {
@@ -813,6 +1029,15 @@ class Tab9QuickToggle extends QuickSettings.QuickMenuToggle {
         this._updateSummary();
     }
 
+    _scheduleAction(delayMs, fn) {
+        const id = GLib.timeout_add(GLib.PRIORITY_DEFAULT, delayMs, () => {
+            this._actionTimers.delete(id);
+            fn();
+            return GLib.SOURCE_REMOVE;
+        });
+        this._actionTimers.add(id);
+    }
+
     _addSwitch(id, label, onToggle) {
         const item = new PopupMenu.PopupSwitchMenuItem(label, false);
         item.connect('toggled', (_i, state) => {
@@ -823,6 +1048,50 @@ class Tab9QuickToggle extends QuickSettings.QuickMenuToggle {
         this.menu.addMenuItem(item);
         this._items.set(id, item);
         return item;
+    }
+
+    _addConfirmAction(id, label, confirmLabel, iconName, onConfirm) {
+        const item = new PopupMenu.PopupImageMenuItem(label, iconName);
+        const state = {item, label, confirmLabel, armed: false, timerId: 0};
+        this._confirmStates.set(id, state);
+
+        // Override activate so the first tap keeps the Quick Settings menu open
+        // to show the 5-second confirmation prompt instead of immediately firing.
+        item.activate = () => {
+            if (!state.armed) {
+                this._resetConfirms();
+                state.armed = true;
+                item.label.text = confirmLabel;
+                triggerHaptic(12, 30000);
+                state.timerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, CONFIRM_TIMEOUT_MS, () => {
+                    state.timerId = 0;
+                    state.armed = false;
+                    item.label.text = label;
+                    return GLib.SOURCE_REMOVE;
+                });
+                return;
+            }
+            this._resetConfirms();
+            triggerHaptic(22, 46000);
+            Main.panel.statusArea.quickSettings.menu.close();
+            onConfirm();
+        };
+
+        this.menu.addMenuItem(item);
+        return item;
+    }
+
+    _resetConfirms() {
+        for (const state of this._confirmStates.values()) {
+            if (state.timerId) {
+                GLib.source_remove(state.timerId);
+                state.timerId = 0;
+            }
+            if (state.armed) {
+                state.armed = false;
+                state.item.label.text = state.label;
+            }
+        }
     }
 
     _buildMenu() {
@@ -849,18 +1118,58 @@ class Tab9QuickToggle extends QuickSettings.QuickMenuToggle {
         });
 
         this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+        const splitTop = new PopupMenu.PopupImageMenuItem('Split Top Half', 'go-top-symbolic');
+        splitTop.connect('activate', () => {
+            Main.panel.statusArea.quickSettings.menu.close();
+            this._scheduleAction(180, () => {
+                if (snapFocusedWindowHalf('top'))
+                    triggerHaptic(14, 34000);
+            });
+        });
+        this.menu.addMenuItem(splitTop);
+
+        const splitBottom = new PopupMenu.PopupImageMenuItem('Split Bottom Half', 'go-bottom-symbolic');
+        splitBottom.connect('activate', () => {
+            Main.panel.statusArea.quickSettings.menu.close();
+            this._scheduleAction(180, () => {
+                if (snapFocusedWindowHalf('bottom'))
+                    triggerHaptic(14, 34000);
+            });
+        });
+        this.menu.addMenuItem(splitBottom);
+
         const shot = new PopupMenu.PopupImageMenuItem('Take Screenshot', 'camera-photo-symbolic');
         shot.connect('activate', () => {
             triggerHaptic(18, 42000);
             Main.panel.statusArea.quickSettings.menu.close();
-            GLib.timeout_add(GLib.PRIORITY_DEFAULT, 250, () => {
+            this._scheduleAction(250, () => {
                 try {
                     Main.screenshotUI?.open();
                 } catch {}
-                return GLib.SOURCE_REMOVE;
             });
         });
         this.menu.addMenuItem(shot);
+
+        this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+        const hasAndroidGui = GLib.file_test('/usr/local/bin/gts9wifi-to-android', GLib.FileTest.IS_EXECUTABLE);
+        const hasAndroidSbin = GLib.file_test('/usr/local/sbin/ubuntu-to-android', GLib.FileTest.IS_EXECUTABLE);
+        if (hasAndroidGui || hasAndroidSbin) {
+            this._addConfirmAction(
+                'switch-android',
+                'Switch to Android',
+                'Confirm: Switch to Android?',
+                'phone-symbolic',
+                () => spawnDetached(hasAndroidGui
+                    ? ['/usr/local/bin/gts9wifi-to-android']
+                    : ['sudo', '-n', '/usr/local/sbin/ubuntu-to-android']));
+        }
+        this._addConfirmAction(
+            'reboot-recovery',
+            'Reboot to Recovery',
+            'Confirm: Reboot to Recovery?',
+            'system-reboot-symbolic',
+            () => spawnDetached(['sudo', '-n', '/usr/bin/systemctl', 'reboot', 'recovery']));
+
         this._refreshControls();
     }
 
@@ -896,6 +1205,13 @@ class Tab9QuickToggle extends QuickSettings.QuickMenuToggle {
     }
 
     destroy() {
+        this._resetConfirms();
+        for (const id of this._actionTimers) {
+            try {
+                GLib.source_remove(id);
+            } catch {}
+        }
+        this._actionTimers.clear();
         for (const id of this._settingIds) {
             try {
                 this._settings.disconnect(id);

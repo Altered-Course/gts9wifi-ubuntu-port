@@ -120,8 +120,39 @@ class TestApplyDeviceUpdates(unittest.TestCase):
             self.assertEqual((root / "etc/default/apport").read_text(encoding="utf-8").strip().splitlines()[-1], "enabled=0")
             self.assertIn('Unattended-Upgrade "0"', (root / "etc/apt/apt.conf.d/20auto-upgrades").read_text(encoding="utf-8"))
             self.assertIn("min-width: 14px", (root / "etc/skel/.config/gtk-4.0/gtk.css").read_text(encoding="utf-8"))
-            self.assertIn("ExtraDim", (root / "usr/share/gnome-shell/extensions/gnome-gts9wifi@tabs9linux/tabletPolish.js").read_text(encoding="utf-8"))
-            self.assertIn("extra-dim-enabled", (root / "usr/share/glib-2.0/schemas/org.gnome.shell.extensions.gts9wifi.gschema.xml").read_text(encoding="utf-8"))
+
+            polish_js = (root / "usr/share/gnome-shell/extensions/gnome-gts9wifi@tabs9linux/tabletPolish.js").read_text(encoding="utf-8")
+            self.assertIn("ExtraDim", polish_js)
+            self.assertIn("DoubleTapTopBarSleep", polish_js)
+            self.assertIn("PortraitSplitScreen", polish_js)
+            self.assertIn("Confirm: Switch to Android?", polish_js)
+            self.assertIn("Confirm: Reboot to Recovery?", polish_js)
+
+            ext_schema = (root / "usr/share/glib-2.0/schemas/org.gnome.shell.extensions.gts9wifi.gschema.xml").read_text(encoding="utf-8")
+            self.assertIn("extra-dim-enabled", ext_schema)
+            self.assertIn("double-tap-topbar-sleep", ext_schema)
+            self.assertIn("portrait-split-screen", ext_schema)
+
+            wayland_env = (root / "etc/environment.d/62-gts9wifi-wayland.conf").read_text(encoding="utf-8")
+            self.assertIn("ELECTRON_OZONE_PLATFORM_HINT=auto", wayland_env)
+            self.assertIn("QT_QPA_PLATFORM=wayland;xcb", wayland_env)
+            self.assertIn("MOZ_ENABLE_WAYLAND=1", wayland_env)
+            self.assertIn("SDL_VIDEODRIVER=wayland,x11", wayland_env)
+
+            recovery_sudo = root / "etc/sudoers.d/gts9wifi-recovery"
+            self.assertTrue(recovery_sudo.is_file())
+            self.assertEqual(stat.S_IMODE(recovery_sudo.stat().st_mode), 0o440)
+            self.assertIn("/usr/bin/systemctl reboot recovery", recovery_sudo.read_text(encoding="utf-8"))
+
+            thermal = root / "usr/libexec/gts9wifi-thermal-charge"
+            self.assertTrue(thermal.is_file())
+            self.assertEqual(stat.S_IMODE(thermal.stat().st_mode), 0o755)
+            self.assertTrue((root / "usr/lib/systemd/system/gts9wifi-thermal-charge.service").is_file())
+
+            bt_ap = root / "usr/libexec/gts9wifi-bt-autopause"
+            self.assertTrue(bt_ap.is_file())
+            self.assertEqual(stat.S_IMODE(bt_ap.stat().st_mode), 0o755)
+            self.assertTrue((root / "usr/lib/systemd/user/gts9wifi-bt-autopause.service").is_file())
 
             ff = (root / "etc/firefox/policies/policies.json").read_text(encoding="utf-8")
             self.assertIn("browser.cache.disk.enable", ff)

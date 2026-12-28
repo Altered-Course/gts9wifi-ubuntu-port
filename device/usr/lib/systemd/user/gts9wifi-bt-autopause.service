@@ -1,0 +1,12 @@
+[Unit]
+Description=Auto-pause media and mute speakers on Bluetooth audio disconnect
+After=graphical-session.target pipewire.service
+
+[Service]
+Type=simple
+ExecStart=/usr/libexec/gts9wifi-bt-autopause
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=graphical-session.target

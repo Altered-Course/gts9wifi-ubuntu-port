@@ -78,7 +78,17 @@
     <key name="quick-settings-toggles" type="b">
       <default>true</default>
       <summary>Show Tab9 Tablet menu in Quick Settings</summary>
-      <description>Add a compact Tab9 Tablet menu tile inside GNOME Quick Settings for Charge Bypass, 80% limit, Extra Dim, Touch Lock, Keep Awake, and Screenshot.</description>
+      <description>Add a compact Tab9 Tablet menu tile inside GNOME Quick Settings for Charge Bypass, 80% limit, Extra Dim, Touch Lock, Keep Awake, Portrait Split, Screenshot, Switch to Android, and Reboot to Recovery.</description>
+    </key>
+    <key name="double-tap-topbar-sleep" type="b">
+      <default>true</default>
+      <summary>Double-tap top bar to sleep</summary>
+      <description>Double-tap empty space on the top panel to suspend the tablet without reaching for the physical power button.</description>
+    </key>
+    <key name="portrait-split-screen" type="b">
+      <default>true</default>
+      <summary>Portrait top/bottom 50-50 split-screen</summary>
+      <description>Snap windows cleanly to the top or bottom half of the screen when in portrait orientation (via bottom-edge drag or Quick Settings).</description>
     </key>
   </schema>
 </schemalist>

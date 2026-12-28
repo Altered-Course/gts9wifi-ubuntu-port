@@ -14,9 +14,11 @@ import {SleepWarning} from './sleepWarning.js';
 import {
     AutoMaximize,
     AutoRefreshRate,
+    DoubleTapTopBarSleep,
     EdgeGestures,
     ExtraDim,
     KeepAwake,
+    PortraitSplitScreen,
     SpenRotationLock,
     Tab9QuickSettings,
     TouchLock,
@@ -43,6 +45,8 @@ export default class Gts9wifiExtension extends Extension {
             new AutoRefreshRate(settings),
             new KeepAwake(settings),
             new AutoMaximize(settings),
+            new DoubleTapTopBarSleep(settings),
+            new PortraitSplitScreen(settings),
             new Tab9QuickSettings(settings),
         ];
 

@@ -1,0 +1,12 @@
+[Unit]
+Description=Galaxy Tab S9 thermal fast-charge guard (step down at 42 C, restore at 38 C)
+After=gts9wifi-device-control.service
+
+[Service]
+Type=simple
+ExecStart=/usr/libexec/gts9wifi-thermal-charge
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

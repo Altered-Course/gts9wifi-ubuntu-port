@@ -18,8 +18,13 @@
 #   - /usr/lib/systemd/system-sleep/90-gts9wifi-sync (pre-suspend filesystem sync)
 #   - /etc/default/apport & /etc/apt/apt.conf.d/20auto-upgrades (disable crash popups & background apt stalls)
 #   - /usr/libexec/gts9wifi-haptic & /usr/libexec/gts9wifi-power-key (haptics + Power+VolDown screenshots)
+#   - /etc/environment.d/62-gts9wifi-wayland.conf (native Wayland for Electron, Qt, Firefox, SDL2)
+#   - /usr/libexec/gts9wifi-thermal-charge + systemd service (42 °C fast-charge step-down, 38 °C restore)
+#   - /usr/libexec/gts9wifi-bt-autopause + user service (auto-pause MPRIS & mute on BT audio disconnect)
+#   - /etc/sudoers.d/gts9wifi-recovery (0440, passwordless Reboot to Recovery from Quick Settings)
 #   - Tab9 Extras tablet pack (Extra Dim, S Pen Touch Lock & rotation lock, Edge Back/Forward, Auto 60 Hz,
-#     Keep Awake, Auto-maximize, Quick Settings menu, Live Battery/Drive status & gts9wifi-doctor UI)
+#     Keep Awake, Auto-maximize, Double-tap top bar sleep, Portrait 50-50 split-screen, Quick Settings
+#     menu with 2-tap Switch to Android & Reboot to Recovery, Live status & gts9wifi-doctor UI)
 #   - Touch-friendly GTK3/GTK4 scrollbar & headerbar CSS, OLED dark + auto-hide dock gschema defaults
 #   - /etc/fstab rootfs mount options (noatime,lazytime; default 5s commit) + fstrim.timer
 #   - Tabula OSK (Android/Gboard-style GNOME 50 keyboard + helper at /usr/local/bin/gts9wifi-install-tabula-osk)
@@ -50,7 +55,7 @@ install_osk=1
 with_typing_booster=0
 
 usage() {
-	sed -n '2,41p' "$0" | sed 's/^# \{0,1\}//'
+	sed -n '2,46p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 while [ $# -gt 0 ]; do
@@ -74,13 +79,19 @@ FILES=(
 	"0644|device/etc/default/apport|/etc/default/apport"
 	"0644|device/etc/UPower/UPower.conf.d/90-gts9wifi-critical-battery.conf|/etc/UPower/UPower.conf.d/90-gts9wifi-critical-battery.conf"
 	"0644|device/etc/environment.d/61-gts9wifi-gsk.conf|/etc/environment.d/61-gts9wifi-gsk.conf"
+	"0644|device/etc/environment.d/62-gts9wifi-wayland.conf|/etc/environment.d/62-gts9wifi-wayland.conf"
+	"0440|device/etc/sudoers.d/gts9wifi-recovery|/etc/sudoers.d/gts9wifi-recovery"
 	"0644|device/etc/skel/.config/gtk-3.0/gtk.css|/etc/skel/.config/gtk-3.0/gtk.css"
 	"0644|device/etc/skel/.config/gtk-4.0/gtk.css|/etc/skel/.config/gtk-4.0/gtk.css"
 	"0755|device/usr/libexec/gts9wifi-power-profile|/usr/libexec/gts9wifi-power-profile"
 	"0755|device/usr/libexec/gts9wifi-power-key|/usr/libexec/gts9wifi-power-key"
 	"0755|device/usr/libexec/gts9wifi-haptic|/usr/libexec/gts9wifi-haptic"
+	"0755|device/usr/libexec/gts9wifi-thermal-charge|/usr/libexec/gts9wifi-thermal-charge"
+	"0755|device/usr/libexec/gts9wifi-bt-autopause|/usr/libexec/gts9wifi-bt-autopause"
 	"0755|device/usr/libexec/gts9wifi-usb-gadget|/usr/libexec/gts9wifi-usb-gadget"
 	"0755|device/usr/lib/systemd/system-sleep/90-gts9wifi-sync|/usr/lib/systemd/system-sleep/90-gts9wifi-sync"
+	"0644|device/usr/lib/systemd/system/gts9wifi-thermal-charge.service|/usr/lib/systemd/system/gts9wifi-thermal-charge.service"
+	"0644|device/usr/lib/systemd/user/gts9wifi-bt-autopause.service|/usr/lib/systemd/user/gts9wifi-bt-autopause.service"
 	"0644|device/usr/lib/systemd/user/org.gnome.Shell@.service.d/10-gts9wifi-120hz.conf|/usr/lib/systemd/user/org.gnome.Shell@.service.d/10-gts9wifi-120hz.conf"
 	"0644|device/usr/lib/udev/rules.d/71-gts9wifi-mmc-readahead.rules|/usr/lib/udev/rules.d/71-gts9wifi-mmc-readahead.rules"
 	"0644|device/usr/lib/udev/rules.d/72-gts9wifi-power-key.rules|/usr/lib/udev/rules.d/72-gts9wifi-power-key.rules"
@@ -274,10 +285,14 @@ if [ "$target_root" = "/" ]; then
 	fi
 	mount -o remount,noatime,lazytime / 2>/dev/null || true
 	if command -v systemctl >/dev/null 2>&1; then
+		systemctl daemon-reload 2>/dev/null || true
 		if systemctl is-active --quiet gts9wifi-power-profile.service 2>/dev/null; then
 			systemctl restart gts9wifi-power-profile.service
 			echo "== Restarted gts9wifi-power-profile.service"
 		fi
+		systemctl enable --now gts9wifi-thermal-charge.service >/dev/null 2>&1 || true
+		systemctl restart gts9wifi-thermal-charge.service >/dev/null 2>&1 || true
+		systemctl --global enable gts9wifi-bt-autopause.service >/dev/null 2>&1 || true
 		systemctl restart systemd-journald.service 2>/dev/null || true
 		systemctl restart upower.service 2>/dev/null || true
 		systemctl enable --now fstrim.timer >/dev/null 2>&1 || true
@@ -288,6 +303,7 @@ if [ "$target_root" = "/" ]; then
 		desk_user=$(awk -F: '$3 >= 1000 && $3 < 65534 { print $1; exit }' /etc/passwd || true)
 	fi
 	if [ -n "$desk_user" ] && id "$desk_user" >/dev/null 2>&1; then
+		desk_uid=$(id -u "$desk_user")
 		desk_home=$(getent passwd "$desk_user" | cut -d: -f6)
 		if [ -n "$desk_home" ] && [ -d "$desk_home" ]; then
 			for gtk_dir in gtk-3.0 gtk-4.0; do
@@ -298,13 +314,22 @@ if [ "$target_root" = "/" ]; then
 				fi
 			done
 		fi
+		if command -v systemctl >/dev/null 2>&1 && [ -S "/run/user/$desk_uid/bus" ]; then
+			sudo -u "$desk_user" \
+				XDG_RUNTIME_DIR="/run/user/$desk_uid" \
+				DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$desk_uid/bus" \
+				systemctl --user daemon-reload >/dev/null 2>&1 || true
+			sudo -u "$desk_user" \
+				XDG_RUNTIME_DIR="/run/user/$desk_uid" \
+				DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$desk_uid/bus" \
+				systemctl --user restart gts9wifi-bt-autopause.service >/dev/null 2>&1 || true
+		fi
 		if [ "$install_osk" -eq 1 ]; then
 			if [ "$with_typing_booster" -eq 1 ] && ! dpkg -s ibus-typing-booster >/dev/null 2>&1; then
 				echo "== Installing ibus-typing-booster"
 				apt-get update -qq && apt-get install -y ibus-typing-booster || \
 					echo "  ! Could not install ibus-typing-booster (offline?)"
 			fi
-			desk_uid=$(id -u "$desk_user")
 			osk_args=(--skip-apt)
 			[ "$with_typing_booster" -eq 1 ] && osk_args+=(--with-typing-booster)
 			echo "== Installing Tabula OSK for user '$desk_user'"

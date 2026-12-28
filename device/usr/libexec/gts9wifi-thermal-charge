@@ -1,0 +1,144 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: MIT
+"""Thermal guard for Samsung SM5714/SM5440 fast charging on Galaxy Tab S9.
+
+Monitors battery temperature while charging. If fast_charge is active (1) and
+battery temperature reaches THROTTLE_DECIC (42.0 C), temporarily steps
+fast_charge down to 0 without overwriting the user's saved preference in
+/var/lib/gts9wifi/fast-charge. Once battery temperature drops to or below
+RESTORE_DECIC (38.0 C) and the user still wants fast_charge enabled, restores
+fast_charge to 1.
+"""
+from pathlib import Path
+import signal
+import sys
+import time
+
+BATTERY_CANDIDATES = (
+    Path("/sys/class/power_supply/sm5714-battery"),
+    Path("/sys/class/power_supply/battery"),
+)
+FAST_CHARGE_SYSFS = Path("/sys/bus/i2c/devices/6-0049/fast_charge")
+FAST_CHARGE_STATE = Path("/var/lib/gts9wifi/fast-charge")
+
+THROTTLE_DECIC = 420   # 42.0 C
+RESTORE_DECIC = 380    # 38.0 C
+POLL_CHARGING_S = 15
+POLL_IDLE_S = 60
+
+
+def read_text(path: Path):
+    try:
+        return path.read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+
+
+def write_text(path: Path, value: str) -> bool:
+    try:
+        path.write_text(value + "\n", encoding="utf-8")
+        return True
+    except OSError:
+        return False
+
+
+def find_battery_dir(candidates=BATTERY_CANDIDATES):
+    for p in candidates:
+        if p.is_dir():
+            return p
+    return None
+
+
+class ThermalChargeGuard:
+    def __init__(
+        self,
+        *,
+        battery_dir=None,
+        fast_charge_sysfs=FAST_CHARGE_SYSFS,
+        fast_charge_state=FAST_CHARGE_STATE,
+        throttle_decic=THROTTLE_DECIC,
+        restore_decic=RESTORE_DECIC,
+    ):
+        self.battery_dir = Path(battery_dir) if battery_dir else find_battery_dir()
+        self.fast_charge_sysfs = Path(fast_charge_sysfs)
+        self.fast_charge_state = Path(fast_charge_state)
+        self.throttle_decic = throttle_decic
+        self.restore_decic = restore_decic
+        self.throttled = False
+
+    def user_wants_fast_charge(self) -> bool:
+        saved = read_text(self.fast_charge_state)
+        if saved in ("0", "1"):
+            return saved == "1"
+        return read_text(self.fast_charge_sysfs) == "1"
+
+    def step(self) -> tuple[str, int]:
+        """Run one check cycle. Returns (action, next_poll_seconds)."""
+        if self.battery_dir is None:
+            self.battery_dir = find_battery_dir()
+            if self.battery_dir is None:
+                return "no-battery", POLL_IDLE_S
+
+        status = (read_text(self.battery_dir / "status") or "").lower()
+        temp_raw = read_text(self.battery_dir / "temp")
+        if temp_raw is None or not temp_raw.lstrip("-").isdigit():
+            return "no-temp", POLL_IDLE_S
+        temp = int(temp_raw)
+
+        live_fc = read_text(self.fast_charge_sysfs)
+        if live_fc is None:
+            return "no-fast-charge", POLL_IDLE_S
+
+        charging = status in ("charging", "full")
+
+        # If user turned off fast_charge manually while throttled, drop throttle flag.
+        if self.throttled and not self.user_wants_fast_charge():
+            self.throttled = False
+            return "user-disabled", POLL_IDLE_S
+
+        if charging and live_fc == "1" and temp >= self.throttle_decic:
+            if write_text(self.fast_charge_sysfs, "0"):
+                self.throttled = True
+                print(
+                    f"gts9wifi-thermal-charge: battery {temp / 10:.1f} C >= "
+                    f"{self.throttle_decic / 10:.1f} C; stepping fast_charge down",
+                    flush=True,
+                )
+                return "throttled", POLL_CHARGING_S
+
+        if self.throttled and temp <= self.restore_decic:
+            self.throttled = False
+            if self.user_wants_fast_charge() and live_fc == "0":
+                if write_text(self.fast_charge_sysfs, "1"):
+                    print(
+                        f"gts9wifi-thermal-charge: battery cooled to {temp / 10:.1f} C; "
+                        f"restoring fast_charge",
+                        flush=True,
+                    )
+                    return "restored", POLL_CHARGING_S
+            return "cleared", POLL_CHARGING_S if charging else POLL_IDLE_S
+
+        return "ok", POLL_CHARGING_S if (charging or self.throttled) else POLL_IDLE_S
+
+
+def main() -> int:
+    guard = ThermalChargeGuard()
+    running = True
+
+    def stop(*_args):
+        nonlocal running
+        running = False
+
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+
+    while running:
+        _action, delay = guard.step()
+        end = time.monotonic() + delay
+        while running and time.monotonic() < end:
+            time.sleep(min(1.0, max(0.1, end - time.monotonic())))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

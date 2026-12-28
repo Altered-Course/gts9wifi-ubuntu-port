@@ -299,6 +299,20 @@ export default class Gts9wifiPreferences extends ExtensionPreferences {
         settings.bind('edge-gestures-enabled', edgeRow, 'active', Gio.SettingsBindFlags.DEFAULT);
         group.add(edgeRow);
 
+        const tapSleepRow = new Adw.SwitchRow({
+            title: _('Double-tap top bar to sleep'),
+            subtitle: _('Double-tap empty space on the top panel to put the tablet to sleep without reaching for the power key.'),
+        });
+        settings.bind('double-tap-topbar-sleep', tapSleepRow, 'active', Gio.SettingsBindFlags.DEFAULT);
+        group.add(tapSleepRow);
+
+        const splitRow = new Adw.SwitchRow({
+            title: _('Portrait top/bottom split-screen'),
+            subtitle: _('Drag a window to the bottom edge in portrait mode, or use Quick Settings, to snap apps 50-50 top and bottom.'),
+        });
+        settings.bind('portrait-split-screen', splitRow, 'active', Gio.SettingsBindFlags.DEFAULT);
+        group.add(splitRow);
+
         const maxRow = new Adw.SwitchRow({
             title: _('Auto-maximize new apps'),
             subtitle: _('Open new normal app windows maximized on the 11-inch screen (you can still snap side-by-side anytime).'),
@@ -308,7 +322,7 @@ export default class Gts9wifiPreferences extends ExtensionPreferences {
 
         const qsRow = new Adw.SwitchRow({
             title: _('Tab9 Tablet menu in Quick Settings'),
-            subtitle: _('Add a 1-tap menu in GNOME Quick Settings for Charge Bypass, 80 % limit, Extra Dim, Touch Lock, Keep Awake, and Screenshot.'),
+            subtitle: _('Add a 1-tap menu in GNOME Quick Settings for Charge Bypass, 80 % limit, Extra Dim, Touch Lock, Keep Awake, Portrait Split, Screenshot, Switch to Android, and Reboot to Recovery.'),
         });
         settings.bind('quick-settings-toggles', qsRow, 'active', Gio.SettingsBindFlags.DEFAULT);
         group.add(qsRow);

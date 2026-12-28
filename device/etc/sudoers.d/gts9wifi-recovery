@@ -1,0 +1,2 @@
+# Allow desktop sudoers to reboot cleanly into custom recovery from Tab9 Quick Settings.
+%sudo ALL=(root) NOPASSWD: /usr/bin/systemctl reboot recovery, /sbin/reboot recovery
