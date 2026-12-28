@@ -136,6 +136,10 @@ class TestUsbStorageSupport(unittest.TestCase):
         self.assertIn("swipe-typing true", res_dry.stdout)
         self.assertIn("use-typing-booster true", res_dry.stdout)
 
+    def test_write_ubuntu_drive_strips_btrfs_subvolume_suffix(self):
+        text = (REPO / "scripts/write-ubuntu-drive.sh").read_text(encoding="utf-8")
+        self.assertIn("mdev=${mdev%%[*}", text)
+
 
 if __name__ == "__main__":
     unittest.main()

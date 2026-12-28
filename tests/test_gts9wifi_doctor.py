@@ -291,6 +291,14 @@ class TestGts9wifiDoctor(unittest.TestCase):
         by_name = {r.name: r for r in results}
         self.assertEqual(by_name["GNOME extension gnome-gts9wifi@tabs9linux"].status, doctor.FAIL)
 
+    def test_probe_run_forces_c_locale(self):
+        real_probe = doctor.SystemProbe("/")
+        rc, out, _err = real_probe.run(
+            [sys.executable, "-c", "import os; print(os.environ.get('LC_ALL'), os.environ.get('LANG'))"]
+        )
+        self.assertEqual(rc, 0)
+        self.assertEqual(out, "C C")
+
 
 if __name__ == "__main__":
     unittest.main()

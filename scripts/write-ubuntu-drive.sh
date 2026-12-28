@@ -93,6 +93,7 @@ dtype=$(lsblk -dn -o TYPE "$dev" 2>/dev/null || true)
 # Refuse to overwrite the host OS's root, boot, or home disks.
 for mp in / /boot /boot/efi /home; do
 	mdev=$(findmnt -no SOURCE "$mp" 2>/dev/null || true)
+	mdev=${mdev%%[*}
 	[ -b "$mdev" ] || continue
 	mparent=$(lsblk -no PKNAME "$mdev" 2>/dev/null | head -1 || true)
 	if [ -n "$mparent" ] && [ "/dev/$mparent" = "$dev" ]; then

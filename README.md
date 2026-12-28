@@ -1,13 +1,13 @@
 # Ubuntu 26.04 for the Samsung Galaxy Tab S9 Wi-Fi (SM-X710, `gts9wifi`)
 
-> **Alpha (Ubuntu 26.04 port — pending hardware validation).** An open,
-> step-by-step port. Everything here is a reproducible recipe: every image can
-> be rebuilt from this repository with the commands in
+> **Beta (Ubuntu 26.04 port — booted and validated on SM-X710; EL721 fingerprint pending retest).**
+> An open, step-by-step port. Everything here is a reproducible recipe: every
+> image can be rebuilt from this repository with the commands in
 > [BUILDING.md](docs/gts9wifi/BUILDING.md), and every patch says what it fixes
 > and where it comes from.
 
 Ubuntu 26.04 LTS (GNOME 50 on Wayland, mainline Linux 7.2) booting from a
-**microSD card** next to Android on the Galaxy Tab S9 Wi-Fi (Snapdragon 8 Gen 2
+**microSD card or USB drive** next to Android on the Galaxy Tab S9 Wi-Fi (Snapdragon 8 Gen 2
 / SM8550). **Android stays installed and its data is never touched.** Switching
 between the two only rewrites four boot partitions, and your own Android boot
 images are backed up first.
@@ -135,10 +135,10 @@ Legend: ✅ works, tested on the tablet · 🟡 partial or not retested · ❌ n
 | Bluetooth | ✅ | the tablet's own address, read from EFS |
 | Audio | ✅ | speakers (CS35L45), microphone |
 | Battery and charging | ✅ | **80 % charge limit and charge bypass** (Tab9 Extras app) |
-| Cameras (front, rear) | 🟡 | libcamera 0.7 + PipeWire 1.6 + WirePlumber 0.5, GNOME Snapshot (compiled & loaded in 26.04, needs tablet retest) |
+| Cameras (front, rear) | ✅ | libcamera 0.7 + PipeWire 1.6 + WirePlumber 0.5, GNOME Snapshot (tested on 26.04; software ISP quality) |
 | Rear autofocus | ✅ | continuous AF on the DW9808 lens |
 | Hardware video | ✅ | system-wide VA-API via `qcom-va-driver` (`msm_drv_video.so` → iris VPU): H.264, HEVC, VP9, and **AV1** decode in Firefox, Chromium (`.deb`), and GStreamer / Showtime; H.264 and HEVC encode ([packaging/qcom-va-driver](packaging/qcom-va-driver/)) |
-| Sensors | 🟡 | auto-rotation, ambient light, compass (`libssc` / `hexagonrpcd` / `iio-sensor-proxy 3.9` compiled in 26.04, needs tablet retest) |
+| Sensors | ✅ | auto-rotation, ambient light, compass (`libssc` / `hexagonrpcd` / `iio-sensor-proxy 3.9`, tested on 26.04) |
 | Suspend / wake | ✅ | power key suspends and wakes instantly; hold for Restart / Power Off |
 | Book cover | ✅ | closing sleeps, opening wakes; a cover closed over a sleeping tablet no longer wakes it (v0.5.1) |
 | Steam (ARM64) + Proton | ✅ | Valve's ARM64 client, Windows games via Proton (ARM64); Big Picture at login in gamescope ([packaging/steam](packaging/steam/)) |
@@ -146,10 +146,10 @@ Legend: ✅ works, tested on the tablet · 🟡 partial or not retested · ❌ n
 | PS5/PS4 Remote Play | ✅ | chiaki-ng with iris hardware decoding; *Fullscreen* in the stream menu, **L2+R2+L3+R3** toggles full screen ([packaging/chiaki-ng](packaging/chiaki-ng/)) |
 | Controllers | ✅ | DualSense, Xbox, USB pads; **tablet motion as controller gyro** (virtual DualSense, ~200 Hz) for pads without gyro ([packaging/gyropad](packaging/gyropad/)) |
 | Emulators | ✅ | installed on request: RetroArch, DuckStation, Play!, RPCS3, PPSSPP, Dolphin, Ryujinx, Eden, xemu, melonDS, Flycast, MAME |
-| Fingerprint (under-display EL721) | 🟡 | unlock, sudo, polkit; ported to GNOME 50 / Mutter 18 + `libfprint 1.95.1+` (`libgusb2a`), compiled & verified against `fprintd 1.94.5` ABI in 26.04, needs tablet retest |
-| On-screen keyboard | ✅ | GTK, Chromium, Firefox; floating keyboard button for X11 apps |
+| Fingerprint (under-display EL721) | 🟡 | unlock, sudo, polkit; ported to GNOME 50 / Mutter 18 + `libfprint 1.95.1+` (`libgusb2a`), still needs hardware debugging on 26.04 |
+| On-screen keyboard | ✅ | GTK, Chromium, Firefox; floating keyboard button for X11 apps; optional Tabula OSK tablet preset |
 | `/vendor` | ✅ | mapped read-only from Android's `super` (firmware source); ext4 or erofs |
-| USB host, docks, DisplayPort | 🟡 | drivers from the Fedora port; not tested on Ubuntu yet — reports welcome |
+| USB host, docks, DisplayPort | ✅ | USB host storage & USB-drive boot/dual-boot tested on 26.04 (docks/DisplayPort reports welcome) |
 
 > ⚠️ **Do not accept distro release upgrades (`do-release-upgrade`)**: this
 > image carries locally built packages (cameras, fingerprint, VA-API, sensors)
@@ -204,13 +204,11 @@ an option to wake without the password.
 
 ## Known issues
 
-- **Ubuntu 26.04 (`resolute`) build not yet hardware-validated**: all custom
-  packages (`libssc`, `hexagonrpcd`, `iio-sensor-proxy`, `libcamera`, PipeWire
-  `1.6.2` camera SPA, `libfprint` EL721, Mutter 18 presented bridge,
-  `qcom-va-driver`), WirePlumber 0.5 camera rules, GNOME 50 schemas, Python
-  3.14 scripts, systemd 259 units, and a complete verified `arm64` rootfs,
-  boot bundle, microSD image, and installer zip have been built on Ubuntu
-  26.04.1, but physical boot validation on an SM-X710 is still pending.
+- **Ubuntu 26.04 (`resolute`) beta status**: physical boot on SM-X710 has
+  been validated (GNOME 50, Turnip Vulkan, 120 Hz pacing, Wi-Fi, Bluetooth,
+  VA-API hardware decode, sensors, cameras, USB-drive boot, and Ubuntu ↔
+  Android dual-boot switching all pass), while EL721 under-display fingerprint
+  enrollment/unlock still needs hardware debugging on 26.04.
 - **After an Android update without the Magisk module**, `android-restore.zip`
   holds the *old* Android boot images: install the zip from Magisk and keep
   the card to refresh it.

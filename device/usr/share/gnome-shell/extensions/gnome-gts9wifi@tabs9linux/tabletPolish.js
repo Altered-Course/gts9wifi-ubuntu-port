@@ -834,7 +834,7 @@ export class AutoMaximize {
             GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
                 try {
                     if (win.can_maximize() && !win.is_fullscreen() && !win.is_attached_dialog?.())
-                        win.maximize(Meta.MaximizeFlags.BOTH);
+                        maximizeWindow(win);
                 } catch {}
                 return GLib.SOURCE_REMOVE;
             });
@@ -1120,6 +1120,29 @@ export class ScreenshotBridge {
     }
 }
 
+// Meta.Window maximize API: GNOME <= 48 takes Meta.MaximizeFlags and has
+// get_maximized(); GNOME 49+ dropped both (no-arg maximize()/unmaximize(),
+// is_maximized()). Feature-detect so one extension works on 46-50.
+function isWindowMaximized(win) {
+    if (typeof win.get_maximized === 'function')
+        return win.get_maximized() !== 0;
+    return !!win.is_maximized?.();
+}
+
+function maximizeWindow(win) {
+    if (typeof win.get_maximized === 'function')
+        win.maximize(Meta.MaximizeFlags.BOTH);
+    else
+        win.maximize();
+}
+
+function unmaximizeWindow(win) {
+    if (typeof win.get_maximized === 'function')
+        win.unmaximize(Meta.MaximizeFlags.BOTH);
+    else
+        win.unmaximize();
+}
+
 export function snapWindowHalf(win, half) {
     if (!win || win.get_window_type() !== Meta.WindowType.NORMAL || !win.can_maximize())
         return false;
@@ -1132,8 +1155,8 @@ export function snapWindowHalf(win, half) {
     const y = half === 'top' ? work.y : work.y + topH;
     const h = half === 'top' ? topH : bottomH;
     try {
-        if (win.get_maximized?.() !== 0)
-            win.unmaximize(Meta.MaximizeFlags.BOTH);
+        if (isWindowMaximized(win))
+            unmaximizeWindow(win);
         win.move_resize_frame(true, work.x, y, work.width, h);
         GLib.timeout_add(GLib.PRIORITY_DEFAULT, 80, () => {
             try {
