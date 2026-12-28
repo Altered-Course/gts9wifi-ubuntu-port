@@ -264,7 +264,7 @@ PY
 	# drive on Android without touching the drive's Ubuntu partitions.
 	ver_short=$(printf '%s' "$version" | awk '{print $1}')
 	ver_code=$(git -C "$repo" rev-list --count HEAD 2>/dev/null || echo 1)
-	sed -e "s/@VERSION@/$ver_short/" -e "s/@VERSIONCODE@/$ver_code/" \
+	sed -e "s|@VERSION@|$ver_short|" -e "s|@VERSIONCODE@|$ver_code|" \
 		"$repo/installer/magisk/module.prop.in" > "$tmp/mod/module.prop"
 	printf '%s\n' "$version" > "$tmp/mod/version.txt"
 	cat > "$tmp/mod/customize.sh" <<'CUST'

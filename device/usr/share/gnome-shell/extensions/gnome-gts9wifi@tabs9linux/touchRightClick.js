@@ -190,6 +190,11 @@ export class TouchRightClick {
             return Clutter.EVENT_PROPAGATE;
         if (Main.sessionMode.isLocked || Main.sessionMode.isGreeter)
             return Clutter.EVENT_PROPAGATE;
+        if (this._settings.get_boolean('touch-lock-enabled')) {
+            this._cancelLongPress();
+            this._recognizer.reset();
+            return Clutter.EVENT_PROPAGATE;
+        }
         if (!this._isTouchscreenEvent(event))
             return Clutter.EVENT_PROPAGATE;
 

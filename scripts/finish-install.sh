@@ -18,7 +18,13 @@ target=""
 zip=""
 while [ $# -gt 0 ]; do
 	case "$1" in
-		--target) target=${2:?missing value for --target}; shift 2 ;;
+		--target)
+			target=${2:?missing value for --target}
+			case "$target" in
+				*[!A-Za-z0-9_./-]*) echo "invalid --target value: $target" >&2; exit 2 ;;
+			esac
+			shift 2
+			;;
 		-h|--help) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
 		-*) echo "unknown option: $1" >&2; exit 2 ;;
 		*) zip=$1; shift ;;

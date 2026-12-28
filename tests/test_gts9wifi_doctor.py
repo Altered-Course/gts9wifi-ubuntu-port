@@ -282,6 +282,15 @@ class TestGts9wifiDoctor(unittest.TestCase):
         by_name2 = {r.name: r for r in results2}
         self.assertEqual(by_name2["USB root I/O scheduler"].status, doctor.WARN)
 
+    def test_errored_enabled_extension_reports_fail(self):
+        probe = healthy_probe()
+        probe.commands[("gnome-extensions", "info", "gnome-gts9wifi@tabs9linux")] = (
+            0, "State: ERROR\nEnabled: Yes", "",
+        )
+        results = doctor.run_checks(probe, sections=["desktop-safety"])
+        by_name = {r.name: r for r in results}
+        self.assertEqual(by_name["GNOME extension gnome-gts9wifi@tabs9linux"].status, doctor.FAIL)
+
 
 if __name__ == "__main__":
     unittest.main()

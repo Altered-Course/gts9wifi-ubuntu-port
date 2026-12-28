@@ -330,7 +330,8 @@ export class EdgeGestures {
     }
 
     _onTouch(event) {
-        if (Main.sessionMode.isLocked || Main.sessionMode.isGreeter || isFingerprintActive()) {
+        if (Main.sessionMode.isLocked || Main.sessionMode.isGreeter ||
+            isFingerprintActive() || this._settings.get_boolean('touch-lock-enabled')) {
             this._active = null;
             return;
         }
@@ -345,7 +346,11 @@ export class EdgeGestures {
         const type = event.type();
 
         if (type === Clutter.EventType.TOUCH_BEGIN) {
-            if (this._active !== null || y <= TOP_BAR_SAFE_Y || this._inKeyboardBox(x, y))
+            if (this._active !== null) {
+                this._active = null; // Multi-touch cancels edge gesture.
+                return;
+            }
+            if (y <= TOP_BAR_SAFE_Y || this._inKeyboardBox(x, y))
                 return;
             const fromLeft = (x - mon.x) <= EDGE_MARGIN_PX;
             const fromRight = (mon.x + mon.width - x) <= EDGE_MARGIN_PX;
@@ -361,11 +366,8 @@ export class EdgeGestures {
             return;
         }
 
-        if (!this._active || this._active.slot !== slot) {
-            if (type === Clutter.EventType.TOUCH_BEGIN)
-                this._active = null; // Multi-touch cancels edge gesture.
+        if (!this._active || this._active.slot !== slot)
             return;
-        }
 
         if (type === Clutter.EventType.TOUCH_UPDATE) {
             const dx = this._active.side === 'left'
@@ -542,6 +544,7 @@ export class AutoRefreshRate {
         this._settingsId = 0;
         this._proxy = null;
         this._proxyId = 0;
+        this._appliedLow = false;
     }
 
     enable() {
@@ -573,16 +576,28 @@ export class AutoRefreshRate {
             this._proxy.disconnect(this._proxyId);
         this._proxyId = 0;
         this._proxy = null;
+        if (this._appliedLow) {
+            this._appliedLow = false;
+            this._applyRefreshTarget(false);
+        }
     }
 
     _sync() {
-        if (!this._proxy || !this._settings.get_boolean('auto-60hz-power-saver'))
+        if (!this._settings.get_boolean('auto-60hz-power-saver')) {
+            if (this._appliedLow) {
+                this._appliedLow = false;
+                this._applyRefreshTarget(false);
+            }
+            return;
+        }
+        if (!this._proxy)
             return;
         const prop = this._proxy.get_cached_property('ActiveProfile');
         if (!prop)
             return;
         const profile = prop.unpack();
         const wantLow = profile === 'power-saver';
+        this._appliedLow = wantLow;
         this._applyRefreshTarget(wantLow);
     }
 
@@ -628,7 +643,8 @@ export class AutoRefreshRate {
                             const sameRes = modes.filter(m => m[1] === current[1] && m[2] === current[2]);
                             if (sameRes.length >= 2) {
                                 sameRes.sort((a, b) => a[3] - b[3]);
-                                chosen = wantLow ? sameRes[0] : sameRes[sameRes.length - 1];
+                                const lowCand = sameRes.find(m => m[3] >= 59) ?? sameRes[0];
+                                chosen = wantLow ? lowCand : sameRes[sameRes.length - 1];
                                 if (chosen[0] !== current[0])
                                     changed = true;
                             }
@@ -639,10 +655,17 @@ export class AutoRefreshRate {
                     if (!changed)
                         return;
 
-                    const newLogical = logicalMonitors.map(([x, y, scale, transform, primary, monSpecs]) => {
-                        const items = monSpecs.map(s => [s[0], modeByConnector.get(s[0]) ?? '', {}]);
-                        return [x, y, scale, transform, primary, items];
-                    });
+                    const newLogical = [];
+                    for (const [x, y, scale, transform, primary, monSpecs] of logicalMonitors) {
+                        const items = [];
+                        for (const s of monSpecs) {
+                            const modeId = modeByConnector.get(s[0]);
+                            if (!modeId)
+                                return; // Active connector missing a current mode; abort safely.
+                            items.push([s[0], modeId, {}]);
+                        }
+                        newLogical.push([x, y, scale, transform, primary, items]);
+                    }
 
                     conn.call(
                         'org.gnome.Mutter.DisplayConfig',
@@ -1026,15 +1049,22 @@ export class ScreenshotBridge {
                     src.screenshot_finish(res);
                     stream.close(null);
                     const bytes = stream.steal_as_bytes();
-                    const file = Gio.File.new_for_path(target);
-                    file.replace_contents(bytes.toArray(), null, false,
-                        Gio.FileCreateFlags.REPLACE_DESTINATION, null);
                     try {
                         St.Clipboard.get_default().set_content(
                             St.ClipboardType.CLIPBOARD, 'image/png', bytes);
                     } catch {}
                     this._showFlash();
-                    Main.notify('Screenshot saved', GLib.path_get_basename(target));
+                    const file = Gio.File.new_for_path(target);
+                    file.replace_contents_bytes_async(
+                        bytes, null, false, Gio.FileCreateFlags.REPLACE_DESTINATION, null,
+                        (f, writeRes) => {
+                            try {
+                                f.replace_contents_finish(writeRes);
+                                Main.notify('Screenshot saved', GLib.path_get_basename(target));
+                            } catch (writeErr) {
+                                console.error(`GTS9WIFI screenshot write failed: ${writeErr.message}`);
+                            }
+                        });
                 } catch (e) {
                     console.error(`GTS9WIFI Shell.Screenshot failed: ${e.message}`);
                     try {

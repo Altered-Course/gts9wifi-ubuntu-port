@@ -609,10 +609,10 @@ def check_desktop_safety(probe: SystemProbe) -> list[CheckResult]:
             else:
                 state = next((l.split(":", 1)[1].strip() for l in out.splitlines() if l.strip().startswith("State:")), "unknown")
                 enabled = next((l.split(":", 1)[1].strip() for l in out.splitlines() if l.strip().startswith("Enabled:")), "unknown")
-                if state in ("ACTIVE", "ENABLED") or enabled == "Yes":
+                if state == "ERROR":
+                    res.append(CheckResult("desktop-safety", f"GNOME extension {ext}", FAIL, f"State={state}, Enabled={enabled}", "Check: journalctl --user -u 'org.gnome.Shell@*' -n 50"))
+                elif state in ("ACTIVE", "ENABLED") or enabled == "Yes":
                     res.append(CheckResult("desktop-safety", f"GNOME extension {ext}", PASS, f"State={state}, Enabled={enabled}"))
-                elif state == "ERROR":
-                    res.append(CheckResult("desktop-safety", f"GNOME extension {ext}", FAIL, f"State={state}", "Check: journalctl --user -u 'org.gnome.Shell@*' -n 50"))
                 else:
                     res.append(CheckResult("desktop-safety", f"GNOME extension {ext}", WARN, f"State={state}, Enabled={enabled}"))
     else:
