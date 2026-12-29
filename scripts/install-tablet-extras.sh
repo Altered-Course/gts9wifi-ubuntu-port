@@ -17,6 +17,7 @@
 #   --drawing      Also include S Pen art/annotation Flatpaks (Krita, Xournal++)
 #   --comics       Also include manga/comic reader Flatpak (Komikku)
 #   --all          Install --extensions, --flatpaks, --drawing, and --comics
+#   --mesa-fresh   Opt-in: upgrade Mesa (Turnip/Freedreno) via ppa:kisak/kisak-mesa
 #   --dry-run      Print planned actions without installing anything
 #   -h, --help     Show this help
 set -euo pipefail
@@ -26,6 +27,7 @@ DO_EXTENSIONS=0
 DO_FLATPAKS=0
 DO_DRAWING=0
 DO_COMICS=0
+DO_MESA_FRESH=0
 DRY_RUN=0
 
 # Format: "pk|uuid|label|description"
@@ -56,7 +58,7 @@ COMICS_FLATPAKS=(
 )
 
 usage() {
-	sed -n '3,21p' "$0" | sed 's/^# \{0,1\}//'
+	sed -n '3,22p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 print_list() {
@@ -83,6 +85,9 @@ print_list() {
 		IFS='|' read -r app_id label desc <<< "$entry"
 		printf "  %-28s %s (%s)\n" "$label" "$desc" "$app_id"
 	done
+	echo ""
+	echo "== Opt-in graphics driver upgrade (--mesa-fresh)"
+	printf "  %-28s %s\n" "kisak-mesa fresh PPA" "Upgrades Ubuntu 26.04 Mesa 26.0 -> 26.3+ (newer Adreno 740 Turnip/Freedreno)"
 }
 
 while [ $# -gt 0 ]; do
@@ -93,6 +98,7 @@ while [ $# -gt 0 ]; do
 		--drawing) DO_DRAWING=1; shift ;;
 		--comics) DO_COMICS=1; shift ;;
 		--all) DO_EXTENSIONS=1; DO_FLATPAKS=1; DO_DRAWING=1; DO_COMICS=1; shift ;;
+		--mesa-fresh) DO_MESA_FRESH=1; shift ;;
 		--dry-run) DRY_RUN=1; shift ;;
 		-h|--help) usage; exit 0 ;;
 		*) echo "unknown option: $1 (try --help)" >&2; exit 2 ;;
@@ -104,7 +110,7 @@ if [ "$DO_LIST" -eq 1 ]; then
 	exit 0
 fi
 
-if [ "$DO_EXTENSIONS" -eq 0 ] && [ "$DO_FLATPAKS" -eq 0 ] && [ "$DO_DRAWING" -eq 0 ] && [ "$DO_COMICS" -eq 0 ]; then
+if [ "$DO_EXTENSIONS" -eq 0 ] && [ "$DO_FLATPAKS" -eq 0 ] && [ "$DO_DRAWING" -eq 0 ] && [ "$DO_COMICS" -eq 0 ] && [ "$DO_MESA_FRESH" -eq 0 ]; then
 	usage
 	exit 0
 fi
@@ -230,8 +236,27 @@ install_flatpaks() {
 	flatpak install --user -y --noninteractive flathub "${apps[@]}"
 }
 
+install_mesa_fresh() {
+	echo "== Upgrading Mesa (Turnip/Freedreno) via ppa:kisak/kisak-mesa"
+	if [ "$DRY_RUN" -eq 1 ]; then
+		echo "  [dry-run] sudo add-apt-repository -y ppa:kisak/kisak-mesa"
+		echo "  [dry-run] sudo apt-get update && sudo apt-get upgrade -y"
+		return 0
+	fi
+	if ! command -v add-apt-repository >/dev/null 2>&1; then
+		sudo apt-get update -qq && sudo apt-get install -y software-properties-common
+	fi
+	sudo add-apt-repository -y ppa:kisak/kisak-mesa
+	sudo apt-get update -qq
+	sudo apt-get upgrade -y
+	echo ""
+	echo "Mesa upgraded! Reboot (or log out and back in) to use the newer Turnip/Freedreno build."
+	echo "To revert later: sudo apt install -y ppa-purge && sudo ppa-purge ppa:kisak/kisak-mesa"
+}
+
 [ "$DO_EXTENSIONS" -eq 1 ] && install_extensions
 install_flatpaks
+[ "$DO_MESA_FRESH" -eq 1 ] && install_mesa_fresh
 
 echo ""
 echo "=============================================="

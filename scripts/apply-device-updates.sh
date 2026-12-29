@@ -27,6 +27,9 @@
 #     menu with 2-tap Switch to Android & Reboot to Recovery, Live status & gts9wifi-doctor UI)
 #   - Touch-friendly GTK3/GTK4 scrollbar & headerbar CSS, OLED dark + auto-hide dock gschema defaults
 #   - /etc/fstab rootfs mount options (noatime,lazytime; default 5s commit) + fstrim.timer
+#   - /etc/chromium.d/90-gts9wifi (unset GTK4 TU_DEBUG=flushall + 256 MiB /tmp RAM cache for Chromium)
+#   - /etc/sysctl.d/90-gts9wifi-zram.conf & /etc/tmpfiles.d/90-gts9wifi-thp.conf (zram watermarks + THP madvise)
+#   - /usr/lib/systemd/user/localsearch-3.service.d/10-gts9wifi-idle.conf (idle I/O & CPU cap for file indexer)
 #   - Tabula OSK (Android/Gboard-style GNOME 50 keyboard + helper at /usr/local/bin/gts9wifi-install-tabula-osk)
 #
 # Usage:
@@ -55,7 +58,7 @@ install_osk=1
 with_typing_booster=0
 
 usage() {
-	sed -n '2,46p' "$0" | sed 's/^# \{0,1\}//'
+	sed -n '2,49p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 while [ $# -gt 0 ]; do
@@ -76,7 +79,10 @@ FILES=(
 	"0755|device/usr/bin/gts9wifi-doctor|/usr/bin/gts9wifi-doctor"
 	"0644|device/etc/apt/preferences.d/gts9wifi-sensors|/etc/apt/preferences.d/gts9wifi-sensors"
 	"0644|device/etc/apt/apt.conf.d/20auto-upgrades|/etc/apt/apt.conf.d/20auto-upgrades"
+	"0644|device/etc/chromium.d/90-gts9wifi|/etc/chromium.d/90-gts9wifi"
 	"0644|device/etc/default/apport|/etc/default/apport"
+	"0644|device/etc/sysctl.d/90-gts9wifi-zram.conf|/etc/sysctl.d/90-gts9wifi-zram.conf"
+	"0644|device/etc/tmpfiles.d/90-gts9wifi-thp.conf|/etc/tmpfiles.d/90-gts9wifi-thp.conf"
 	"0644|device/etc/UPower/UPower.conf.d/90-gts9wifi-critical-battery.conf|/etc/UPower/UPower.conf.d/90-gts9wifi-critical-battery.conf"
 	"0644|device/etc/environment.d/61-gts9wifi-gsk.conf|/etc/environment.d/61-gts9wifi-gsk.conf"
 	"0644|device/etc/environment.d/62-gts9wifi-wayland.conf|/etc/environment.d/62-gts9wifi-wayland.conf"
@@ -92,6 +98,7 @@ FILES=(
 	"0755|device/usr/lib/systemd/system-sleep/90-gts9wifi-sync|/usr/lib/systemd/system-sleep/90-gts9wifi-sync"
 	"0644|device/usr/lib/systemd/system/gts9wifi-thermal-charge.service|/usr/lib/systemd/system/gts9wifi-thermal-charge.service"
 	"0644|device/usr/lib/systemd/user/gts9wifi-bt-autopause.service|/usr/lib/systemd/user/gts9wifi-bt-autopause.service"
+	"0644|device/usr/lib/systemd/user/localsearch-3.service.d/10-gts9wifi-idle.conf|/usr/lib/systemd/user/localsearch-3.service.d/10-gts9wifi-idle.conf"
 	"0644|device/usr/lib/systemd/user/org.gnome.Shell@.service.d/10-gts9wifi-120hz.conf|/usr/lib/systemd/user/org.gnome.Shell@.service.d/10-gts9wifi-120hz.conf"
 	"0644|device/usr/lib/udev/rules.d/71-gts9wifi-mmc-readahead.rules|/usr/lib/udev/rules.d/71-gts9wifi-mmc-readahead.rules"
 	"0644|device/usr/lib/udev/rules.d/72-gts9wifi-power-key.rules|/usr/lib/udev/rules.d/72-gts9wifi-power-key.rules"
@@ -294,6 +301,14 @@ if [ "$target_root" = "/" ]; then
 		echo "== Reloaded udev block & input rules (bfq, USB safety, haptics, VolDown)"
 	fi
 	mount -o remount,noatime,lazytime / 2>/dev/null || true
+	if command -v sysctl >/dev/null 2>&1 && [ -f /etc/sysctl.d/90-gts9wifi-zram.conf ]; then
+		sysctl -q -p /etc/sysctl.d/90-gts9wifi-zram.conf 2>/dev/null || true
+		echo "== Applied zram & memory watermark sysctls"
+	fi
+	if command -v systemd-tmpfiles >/dev/null 2>&1 && [ -f /etc/tmpfiles.d/90-gts9wifi-thp.conf ]; then
+		systemd-tmpfiles --create /etc/tmpfiles.d/90-gts9wifi-thp.conf 2>/dev/null || true
+		echo "== Applied Transparent Huge Pages madvise policy"
+	fi
 	if command -v systemctl >/dev/null 2>&1; then
 		systemctl daemon-reload 2>/dev/null || true
 		if systemctl is-active --quiet gts9wifi-power-profile.service 2>/dev/null; then
@@ -357,6 +372,10 @@ EOF
 				XDG_RUNTIME_DIR="/run/user/$desk_uid" \
 				DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$desk_uid/bus" \
 				systemctl --user try-restart gts9wifi-power-key.service >/dev/null 2>&1 || true
+			sudo -u "$desk_user" \
+				XDG_RUNTIME_DIR="/run/user/$desk_uid" \
+				DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$desk_uid/bus" \
+				systemctl --user try-restart localsearch-3.service >/dev/null 2>&1 || true
 		fi
 		if [ "$install_osk" -eq 1 ]; then
 			if [ "$with_typing_booster" -eq 1 ] && ! dpkg -s ibus-typing-booster >/dev/null 2>&1; then

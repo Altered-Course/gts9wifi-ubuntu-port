@@ -138,3 +138,33 @@ CONFIG_INTERCONNECT_QCOM_OSM_L3=y
 # iterated on a running tablet; it is only needed once the root filesystem
 # is up (GDM), and udev loads it from the DT compatible.
 CONFIG_TOUCHSCREEN_FTS1BA90A=m
+
+# --- performance & memory management -----------------------------------------
+# Multi-Gen LRU (MGLRU): cuts kswapd CPU overhead and protects active UI/shell
+# pages from eviction under browser + zram memory pressure on 8-12 GiB tablets.
+CONFIG_LRU_GEN=y
+CONFIG_LRU_GEN_ENABLED=y
+
+# Default THP to madvise instead of always so browsers/JITs opt in via
+# MADV_HUGEPAGE without bloating small daemons or stalling allocations.
+# CONFIG_TRANSPARENT_HUGEPAGE_ALWAYS is not set
+CONFIG_TRANSPARENT_HUGEPAGE_MADVISE=y
+
+# Built-in SM8550 DDR/LLCC bandwidth monitor so memory frequency scaling reacts
+# to CPU/GPU load bursts from early boot without module autoloading.
+CONFIG_QCOM_ICC_BWMON=y
+
+# TCP BBR + FQ pacing (with FQ-CoDel also built in) for lower Wi-Fi latency
+# under load (browsing, SSH, Remote Play / chiaki-ng).
+CONFIG_TCP_CONG_ADVANCED=y
+CONFIG_TCP_CONG_BBR=y
+CONFIG_DEFAULT_BBR=y
+CONFIG_DEFAULT_TCP_CONG="bbr"
+CONFIG_NET_SCH_FQ=y
+CONFIG_NET_SCH_FQ_CODEL=y
+CONFIG_NET_SCH_DEFAULT=y
+CONFIG_DEFAULT_FQ=y
+CONFIG_DEFAULT_NET_SCH="fq"
+
+# Kernel-native NT synchronization primitives for Wine/Proton ARM64 gaming.
+CONFIG_NTSYNC=y

@@ -167,12 +167,14 @@ class TestUsbStorageSupport(unittest.TestCase):
         res_help = subprocess.run(["bash", str(script), "--help"], capture_output=True, text=True)
         self.assertEqual(res_help.returncode, 0, res_help.stderr)
         self.assertIn("--extensions", res_help.stdout)
+        self.assertIn("--mesa-fresh", res_help.stdout)
         self.assertNotIn("set -euo pipefail", res_help.stdout)
 
         res_list = subprocess.run(["bash", str(script), "--list"], capture_output=True, text=True)
         self.assertEqual(res_list.returncode, 0, res_list.stderr)
         self.assertIn("quick-settings-audio-panel@rayzeq.github.io", res_list.stdout)
         self.assertIn("com.github.flxzt.rnote", res_list.stdout)
+        self.assertIn("kisak-mesa", res_list.stdout)
 
         res_dry = subprocess.run(
             ["bash", str(script), "--dry-run", "--all"],
@@ -184,6 +186,14 @@ class TestUsbStorageSupport(unittest.TestCase):
         self.assertIn("com.github.flxzt.rnote", res_dry.stdout)
         self.assertIn("org.kde.krita", res_dry.stdout)
         self.assertIn("info.febvre.Komikku", res_dry.stdout)
+        self.assertNotIn("ppa:kisak/kisak-mesa", res_dry.stdout)
+
+        res_mesa = subprocess.run(
+            ["bash", str(script), "--dry-run", "--mesa-fresh"],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(res_mesa.returncode, 0, res_mesa.stderr)
+        self.assertIn("[dry-run] sudo add-apt-repository -y ppa:kisak/kisak-mesa", res_mesa.stdout)
 
 
 if __name__ == "__main__":

@@ -129,6 +129,45 @@ class TestApplyDeviceUpdates(unittest.TestCase):
             self.assertIn("decoration:backdrop", gtk3_css)
             self.assertIn("box-shadow: 0 0 0 1px", gtk3_css)
 
+            chromium_cfg = root / "etc/chromium.d/90-gts9wifi"
+            self.assertTrue(chromium_cfg.is_file())
+            chromium_text = chromium_cfg.read_text(encoding="utf-8")
+            self.assertIn("unset TU_DEBUG", chromium_text)
+            self.assertIn("--disk-cache-size=268435456", chromium_text)
+            sh_res = subprocess.run(
+                ["sh", "-c", f'TU_DEBUG=flushall; export TU_DEBUG; . "{chromium_cfg}"; printf "%s|%s" "${{TU_DEBUG:-UNSET}}" "$CHROMIUM_FLAGS"'],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(sh_res.returncode, 0, sh_res.stderr)
+            self.assertTrue(sh_res.stdout.startswith("UNSET|"), sh_res.stdout)
+            self.assertIn("--disk-cache-dir=/tmp/chromium-cache-", sh_res.stdout)
+
+            zram_sysctl = (root / "etc/sysctl.d/90-gts9wifi-zram.conf").read_text(encoding="utf-8")
+            self.assertIn("vm.watermark_boost_factor = 0", zram_sysctl)
+            self.assertIn("vm.watermark_scale_factor = 125", zram_sysctl)
+
+            thp_cfg = (root / "etc/tmpfiles.d/90-gts9wifi-thp.conf").read_text(encoding="utf-8")
+            self.assertIn("/sys/kernel/mm/transparent_hugepage/enabled - - - - madvise", thp_cfg)
+            self.assertIn("/sys/kernel/mm/transparent_hugepage/defrag - - - - madvise", thp_cfg)
+
+            ls_cfg = (root / "usr/lib/systemd/user/localsearch-3.service.d/10-gts9wifi-idle.conf").read_text(encoding="utf-8")
+            self.assertIn("IOSchedulingClass=idle", ls_cfg)
+            self.assertIn("CPUQuota=15%", ls_cfg)
+            self.assertIn("MemoryHigh=256M", ls_cfg)
+
+            kfrag = (REPO / "kernel/config/config-gts9wifi-ubuntu.fragment").read_text(encoding="utf-8")
+            for sym in (
+                "CONFIG_LRU_GEN=y",
+                "CONFIG_LRU_GEN_ENABLED=y",
+                "CONFIG_TRANSPARENT_HUGEPAGE_MADVISE=y",
+                "CONFIG_QCOM_ICC_BWMON=y",
+                "CONFIG_TCP_CONG_BBR=y",
+                "CONFIG_NET_SCH_FQ=y",
+                "CONFIG_NET_SCH_FQ_CODEL=y",
+                "CONFIG_NTSYNC=y",
+            ):
+                self.assertIn(sym, kfrag)
+
             polish_js = (root / "usr/share/gnome-shell/extensions/gnome-gts9wifi@tabs9linux/tabletPolish.js").read_text(encoding="utf-8")
             self.assertIn("ExtraDim", polish_js)
             self.assertIn("DoubleTapTopBarSleep", polish_js)
