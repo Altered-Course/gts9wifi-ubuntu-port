@@ -15,8 +15,8 @@ mirror=${UBUNTU_MIRROR:-http://ports.ubuntu.com/ubuntu-ports}
 
 libfprint_commit=bebe8565cd7e2c89c0b0c5e6ee7353b80d6a51e1
 quic_teec_commit=736419e25a2036aac3292a10a93e394a90750ca3
-qcbor_commit=4ace4620d549f22c1163c5b00d3ae0c0dae1d207
-package_version=${LIBFPRINT_EL721_VERSION:-1:1.95.1+tod1-0ubuntu2+gts9wifi1}
+qcbor_commit=d38b27141766c17f1a2e85747277d5c9af578452
+package_version=${LIBFPRINT_EL721_VERSION:-1:1.95.1+tod1-0ubuntu2+gts9wifi2}
 
 command -v mmdebstrap >/dev/null || {
 	echo 'mmdebstrap is missing; run scripts/install-build-deps.sh' >&2
@@ -174,6 +174,7 @@ step 'static QTEE dependencies'
 run 'cd /build/el721-libfprint
 cmake -S qcbor -B build-qcbor -DCMAKE_BUILD_TYPE=Release \
   -DBUILD_SHARED_LIBS=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+  -DCMAKE_INSTALL_LIBDIR=lib \
   -DCMAKE_INSTALL_PREFIX=/build/el721-libfprint/qtee-prefix >/dev/null
 cmake --build build-qcbor -j2 >/dev/null
 cmake --install build-qcbor >/dev/null

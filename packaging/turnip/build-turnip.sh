@@ -23,10 +23,9 @@
 
 set -euo pipefail
 
-MESA_VERSION=26.3.0
-# sha256 of https://archive.mesa3d.org/mesa-26.3.0.tar.xz as downloaded on
-# 2026-11-15 (the archive publishes no checksum file for this release).
-MESA_SHA256=91d729aa68bb89e4ec857841300bbe922bcb3e52b1f97566ca83930d3b28343a
+MESA_VERSION=26.3.3
+# Official sha256 from https://docs.mesa3d.org/relnotes/26.3.3.html
+MESA_SHA256=36d5dd6f96244ceb3ab27e93cd20da63c8c57800151d032955d4d7adc81df025
 PREFIX=/usr/lib/gts9wifi-turnip
 
 WORK=$(mkdir -p "${1:-turnip-build}" && cd "${1:-turnip-build}" && pwd)

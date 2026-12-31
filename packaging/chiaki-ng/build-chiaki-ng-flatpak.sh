@@ -21,7 +21,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 work=$(realpath -m "${1:-$HOME/chiaki-ng-build}")
 
 fh_repo=https://github.com/flathub/io.github.streetpea.Chiaki4deck.git
-fh_commit=c2503d11f56b6184b2d511c2b79b6a03bb2a1f53
+fh_commit=6d30c5ed90de2139d5283940ebf5c57999a82cf5
 app=io.github.streetpea.Chiaki4deck
 
 [ "$(uname -m)" = aarch64 ] || { echo "needs an aarch64 host (the tablet's architecture)" >&2; exit 1; }
@@ -43,13 +43,14 @@ path, args = sys.argv[1], sys.argv[2:]
 patches, ffmpeg_patches = args[:args.index('--')], args[args.index('--') + 1:]
 m = yaml.safe_load(open(path))
 mods = {x['name']: x for x in m['modules'] if isinstance(x, dict)}
-mods['ffmpeg']['config-opts'] += [
+ffmpeg_mod = mods.get('ffmpeg-aarch64') or mods['ffmpeg']
+ffmpeg_mod['config-opts'] += [
     '--enable-v4l2-m2m',
     '--enable-decoder=h264_v4l2m2m',
     '--enable-decoder=hevc_v4l2m2m',
 ]
 # After Flathub's own FFmpeg patch (ours was made on top of it).
-mods['ffmpeg']['sources'] += [{'type': 'patch', 'path': 'ffmpeg-gts9wifi/' + os.path.basename(p)} for p in ffmpeg_patches]
+ffmpeg_mod['sources'] += [{'type': 'patch', 'path': 'ffmpeg-gts9wifi/' + os.path.basename(p)} for p in ffmpeg_patches]
 mods['chiaki-ng']['sources'] += [{'type': 'patch', 'path': os.path.basename(p)} for p in patches]
 # The current KDE SDK's CMake installs json-c and miniupnpc under /app/lib64
 # on aarch64, where chiaki-ng's pkg-config lookup does not search.

@@ -10,10 +10,9 @@ DRM PRIME, and libplacebo imports the dmabuf into Vulkan.
 Origin: Lukas Rusak's series (Kodi; carried by LibreELEC and the Raspberry
  Pi FFmpeg), the same patch as packaging/ffmpeg/patches/0002 in this
  repository (taken from LibreELEC.tv 4fada3363c, FFmpeg 6.0.1; see there for
- the list of its eight parts), applied to FFmpeg 7.1 on top of Flathub's
- 0001-vulkan-ignore-frames-without-hw-context.patch.  One hunk placed by
- hand: the libavutil/hwcontext.h include in v4l2_buffers.c (7.1 has
- refstruct.h in that list).
+ the list of its eight parts), updated for FFmpeg 9.0.2 on top of Flathub's
+ 0001-vulkan-ignore-frames-without-hw-context.patch (libavutil/refstruct.h
+ include context in v4l2_buffers.c and FFCodec.pix_fmts in v4l2_m2m_dec.c).
 Tested: Galaxy Tab S9 (Qualcomm iris), 1080p60 H.264 through chiaki-ng's
  ffmpegdecoder.c (packaging/chiaki-ng/test/drive-ffmpegdecoder.c): 118 of
  118 frames as DRM PRIME, one object, NV12, modifier LINEAR, UV plane at
@@ -43,12 +42,13 @@ index 23474ee..db61d1e 100644
  #include <linux/videodev2.h>
  #include <sys/ioctl.h>
  #include <sys/mman.h>
-@@ -29,6 +30,7 @@
+@@ -29,7 +30,8 @@
  #include <poll.h>
  #include "libavcodec/avcodec.h"
+ #include "libavutil/attributes.h"
  #include "libavutil/pixdesc.h"
 +#include "libavutil/hwcontext.h"
- #include "refstruct.h"
+ #include "libavutil/refstruct.h"
  #include "v4l2_context.h"
  #include "v4l2_buffers.h"
 @@ -210,7 +212,79 @@ static enum AVColorTransferCharacteristic v4l2_get_color_trc(V4L2Buffer *buf)
@@ -497,7 +497,7 @@ index aa2d759..b57bd4d 100644
 +     *   - the DRM frame format is passed in the DRM frame descriptor layer.
 +     *       check the v4l2_get_drm_frame function.
 +     */
-+    switch (ff_get_format(avctx, avctx->codec->pix_fmts)) {
++    switch (ff_get_format(avctx, ffcodec(avctx->codec)->pix_fmts)) {
 +    case AV_PIX_FMT_DRM_PRIME:
 +        s->output_drm = 1;
 +        break;
@@ -588,7 +588,7 @@ index aa2d759..b57bd4d 100644
          .p.capabilities = AV_CODEC_CAP_HARDWARE | AV_CODEC_CAP_DELAY | AV_CODEC_CAP_AVOID_PROBING, \
          .caps_internal  = FF_CODEC_CAP_NOT_INIT_THREADSAFE | \
                            FF_CODEC_CAP_INIT_CLEANUP, \
-+        .p.pix_fmts     = (const enum AVPixelFormat[]) { AV_PIX_FMT_DRM_PRIME, \
++        .pix_fmts       = (const enum AVPixelFormat[]) { AV_PIX_FMT_DRM_PRIME, \
 +                                                         AV_PIX_FMT_NV12, \
 +                                                         AV_PIX_FMT_NONE}, \
 +        .hw_configs     = v4l2_m2m_hw_configs, \

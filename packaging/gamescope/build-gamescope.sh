@@ -25,8 +25,8 @@
 
 set -euo pipefail
 
-GAMESCOPE_VERSION=3.17.0
-VULKAN_HEADERS_VERSION=v1.4.335
+GAMESCOPE_VERSION=3.17.4
+VULKAN_HEADERS_VERSION=v1.4.372
 # Pin the wlroots support libraries in $PREFIX/lib so gamescope 3.17 builds
 # deterministically regardless of Ubuntu archive versions:
 WAYLAND_VERSION=1.24.0
@@ -111,12 +111,13 @@ fi
 git -C gamescope rev-parse HEAD
 
 rm -rf build out
-# wlroots, libliftoff and vkroots are gamescope's own pinned submodules and
-# are linked statically (force_fallback_for is gamescope's documented way).
-# OpenVR is for VR headsets: off.
+# wlroots, libliftoff, vkroots and libdisplay-info (>= 0.4.0 in 3.17.4) are
+# gamescope's own pinned submodules and are linked statically
+# (force_fallback_for is gamescope's documented way). OpenVR is for VR
+# headsets: off.
 meson setup build gamescope \
 	--prefix="$PREFIX" --buildtype=release \
-	-Dforce_fallback_for=wlroots,libliftoff,vkroots \
+	-Dforce_fallback_for=wlroots,libliftoff,vkroots,libdisplay-info \
 	-Denable_openvr_support=false \
 	-Denable_tests=false \
 	-Dbenchmark=disabled

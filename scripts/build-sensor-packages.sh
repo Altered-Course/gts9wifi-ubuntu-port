@@ -25,7 +25,7 @@ suite=${UBUNTU_SUITE:-resolute}
 mirror=${UBUNTU_MIRROR:-http://ports.ubuntu.com/ubuntu-ports}
 
 libssc_ver=${LIBSSC_VERSION:-0.4.4}
-hexagonrpc_ver=${HEXAGONRPC_VERSION:-0.4.0}
+hexagonrpc_ver=${HEXAGONRPC_VERSION:-0.5.0}
 isp_ver=${IIO_SENSOR_PROXY_VERSION:-3.9}
 # Keep patched package versions strictly newer than Ubuntu 26.04's archive packages.
 libssc_pkgver=${LIBSSC_PACKAGE_VERSION:-${libssc_ver}-gts9wifi1}
@@ -197,11 +197,12 @@ install -Dm644 /build/10-fastrpc.rules \
 install -Dm755 output/tools/sscregistrygen /build/stage-hexagonrpcd/usr/bin/sscregistrygen
 echo 'hexagonrpcd built'"
 
-# Upstream hexagonrpc ships no systemd units at all â€” Alpine adds them with a
-# distro patch, which is why the reference port had them.  Author the one unit
-# this device needs instead of carrying a patch for a file that does not exist
-# upstream.  The device package supplies the board-specific arguments through a
-# drop-in.
+# hexagonrpc v0.5.0 installs upstream systemd units under
+# get_option('libdir')/systemd/system (multiarch usr/lib/aarch64-linux-gnu on
+# Ubuntu) with Restart=always. Remove them so our tablet-specific Restart=no
+# units in /usr/lib/systemd/system stay authoritative without duplicates.
+rm -rf "$buildroot/build/stage-hexagonrpcd"/usr/lib/*/systemd \
+	"$buildroot/build/stage-hexagonrpcd/usr/lib/systemd"
 install -Dm644 /dev/stdin \
 	"$buildroot/build/stage-hexagonrpcd/usr/lib/systemd/system/hexagonrpcd-adsp-sensorspd.service" <<'UNIT'
 [Unit]

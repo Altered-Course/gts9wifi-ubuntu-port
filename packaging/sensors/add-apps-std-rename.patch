@@ -132,7 +132,7 @@ diff --git a/hexagonrpcd/listener.c b/hexagonrpcd/listener.c
 index 932c54d..3adb115 100644
 --- a/hexagonrpcd/listener.c
 +++ b/hexagonrpcd/listener.c
-@@ -247,16 +247,25 @@ static int invoke_requested_procedure(size_t n_ifaces,
+@@ -250,19 +250,28 @@ static int invoke_requested_procedure(size_t n_ifaces,
  		return 1;
  	}
  
@@ -143,7 +143,10 @@ index 932c54d..3adb115 100644
 -
 -	if (REMOTE_SCALARS_INBUFS(sc) != in_count
 -	 || REMOTE_SCALARS_OUTBUFS(sc) != out_count) {
--		fprintf(stderr, "Unexpected buffer count: %08x\n", sc);
+-		fprintf(stderr, "Unexpected buffer count for method %u: %08x (in: %d vs %d, out: %d vs %d)\n",
+-			method, sc,
+-			REMOTE_SCALARS_INBUFS(sc), in_count,
+-			REMOTE_SCALARS_OUTBUFS(sc), out_count);
 -		*result = AEE_EBADPARM;
 -		return 1;
 +	for (;;) {
@@ -159,7 +162,10 @@ index 932c54d..3adb115 100644
 +		if (impl->alt == NULL
 +		 || impl->alt->def == NULL
 +		 || impl->alt->impl == NULL) {
-+			fprintf(stderr, "Unexpected buffer count: %08x\n", sc);
++			fprintf(stderr, "Unexpected buffer count for method %u: %08x (in: %d vs %d, out: %d vs %d)\n",
++				method, sc,
++				REMOTE_SCALARS_INBUFS(sc), in_count,
++				REMOTE_SCALARS_OUTBUFS(sc), out_count);
 +			*result = AEE_EBADPARM;
 +			return 1;
 +		}
