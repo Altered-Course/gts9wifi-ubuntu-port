@@ -32,7 +32,6 @@ jobs:
             packaging/turnip/build-turnip.sh \
             packaging/gamescope/build-gamescope.sh \
             packaging/gyropad/build-gyropad.sh \
-            packaging/chiaki-ng/build-chiaki-ng-flatpak.sh \
             fingerprint/build-fingerprint-userspace.sh \
             fingerprint/build-libfprint-el721.sh \
             installer/*.sh \

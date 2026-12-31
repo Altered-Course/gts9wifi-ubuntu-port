@@ -143,7 +143,6 @@ Legend: ✅ works, tested on the tablet · 🟡 partial or not retested · ❌ n
 | Book cover | ✅ | closing sleeps, opening wakes; a cover closed over a sleeping tablet no longer wakes it (v0.5.1) |
 | Steam (ARM64) + Proton | ✅ | Valve's ARM64 client, Windows games via Proton (ARM64); Big Picture at login in gamescope ([packaging/steam](packaging/steam/)) |
 | Game Manager | ✅ | fps cap, Big Picture resolution, keep screen on, rotation lock, heat protection, emulators, controllers |
-| PS5/PS4 Remote Play | ✅ | chiaki-ng with iris hardware decoding; *Fullscreen* in the stream menu, **L2+R2+L3+R3** toggles full screen ([packaging/chiaki-ng](packaging/chiaki-ng/)) |
 | Controllers | ✅ | DualSense, Xbox, USB pads; **tablet motion as controller gyro** (virtual DualSense, ~200 Hz) for pads without gyro ([packaging/gyropad](packaging/gyropad/)) |
 | Emulators | ✅ | installed on request: RetroArch, DuckStation, Play!, RPCS3, PPSSPP, Dolphin, Ryujinx, Eden, xemu, melonDS, Flycast, MAME |
 | Fingerprint (under-display EL721) | 🟡 | unlock, sudo, polkit; ported to GNOME 50 / Mutter 18 + `libfprint 1.95.1+` (`libgusb2a`), still needs hardware debugging on 26.04 |
@@ -317,11 +316,6 @@ This port would not exist without the work of:
 - **Radxa** ([radxa-pkg/qcom-va-driver](https://github.com/radxa-pkg/qcom-va-driver)) —
   the `qcom-iris` VA-API driver powering system-wide hardware video decode and
   encode ([packaging/qcom-va-driver](packaging/qcom-va-driver/)).
-- **@lrusak** (Lukas Rusak) and [LibreELEC](https://github.com/LibreELEC/LibreELEC.tv) —
-  the FFmpeg V4L2 M2M DRM PRIME patches used by the `chiaki-ng` Flatpak build
-  ([packaging/chiaki-ng](packaging/chiaki-ng/)).
-- **@streetpea** ([chiaki-ng](https://github.com/streetpea/chiaki-ng)) —
-  PS4/PS5 Remote Play, patched here for iris ([packaging/chiaki-ng](packaging/chiaki-ng/)).
 - **@osm0sis** — AnyKernel3, the model for the recovery zips' loader layout.
 - **@topjohnwu** — Magisk and its module format; **@tiann** and the KernelSU
   project for the module WebUI API.

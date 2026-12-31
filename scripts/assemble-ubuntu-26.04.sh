@@ -28,7 +28,6 @@
 #   --fetch-firmware          Download upstream v0.5.2 installer zip (~1.8 GB,
 #                             SHA-256 verified) and extract both firmware
 #                             tarballs automatically (skips if already present)
-#   --no-chiaki               Omit chiaki-ng Flatpak (saves ~150 MB)
 #   --no-galaxydeck           Omit GalaxyDeck (Turnip, gamescope, gyropad, Steam)
 #   --skip-deps               Skip apt-get/pacman install of host dependencies
 #   --skip-bootstrap          Reuse existing rootfs install (SKIP_BOOTSTRAP=1)
@@ -58,13 +57,12 @@ fw_tar=${FIRMWARE_TARBALL:-$root/backups/firmware/firmware-gts9wifi-from-fedora-
 sensor_tar=${SENSOR_TREE_TARBALL:-$root/backups/firmware/sensor-hexagonfs-gts9wifi.tar.gz}
 fw_from_zip=""
 fetch_firmware=0
-chiaki=${GTS9WIFI_CHIAKI:-1}
 galaxydeck=${GTS9WIFI_GALAXYDECK:-1}
 skip_deps=0
 skip_bootstrap=${SKIP_BOOTSTRAP:-0}
 
 usage() {
-	sed -n '2,44p' "$0" | sed 's/^# \{0,1\}//'
+	sed -n '2,43p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 while [ $# -gt 0 ]; do
@@ -75,7 +73,6 @@ while [ $# -gt 0 ]; do
 		--sensor-tar) sensor_tar=${2:?missing value for --sensor-tar}; shift 2 ;;
 		--firmware-from-zip) fw_from_zip=${2:?missing value for --firmware-from-zip}; shift 2 ;;
 		--fetch-firmware) fetch_firmware=1; shift ;;
-		--no-chiaki) chiaki=0; shift ;;
 		--no-galaxydeck) galaxydeck=0; shift ;;
 		--skip-deps) skip_deps=1; shift ;;
 		--skip-bootstrap) skip_bootstrap=1; shift ;;
@@ -173,8 +170,8 @@ curl -fL --retry 5 -sS -o "$rel_dir/SHA256SUMS" "$base_url/SHA256SUMS"
 
 while read -r expected fname; do
 	[ -n "${fname:-}" ] || continue
-	# Skip optional payloads when disabled.
-	if [ "$chiaki" != "1" ] && [ "$fname" = "chiaki-ng-gts9wifi.flatpak" ]; then
+	# Skip optional or retired payloads.
+	if [ "$fname" = "chiaki-ng-gts9wifi.flatpak" ]; then
 		continue
 	fi
 	if [ "$galaxydeck" != "1" ]; then
@@ -205,7 +202,6 @@ mkdir -p \
 	"$root/build/gts9wifi-ultra/out/packages" \
 	"$root/build/gts9wifi-ultra/out/fingerprint" \
 	"$root/build/gts9wifi-installer" \
-	"$root/build/chiaki-ng" \
 	"$root/build/turnip/art/release" \
 	"$root/build/gamescope/out" \
 	"$root/build/gyropad/out" \
@@ -215,9 +211,6 @@ tar --zstd -xf "$rel_dir/gts9wifi-kernel-out.tar.zst" -C "$root/build/gts9wifi-k
 cp -f "$rel_dir"/*.deb "$root/build/gts9wifi-ultra/out/packages/"
 tar --zstd -xf "$rel_dir/gts9wifi-fingerprint-out.tar.zst" -C "$root/build/gts9wifi-ultra/out/fingerprint"
 tar --zstd -xf "$rel_dir/gts9wifi-recovery-loader.tar.zst" -C "$root/build/gts9wifi-installer"
-if [ "$chiaki" = "1" ]; then
-	cp -f "$rel_dir/chiaki-ng-gts9wifi.flatpak" "$root/build/chiaki-ng/chiaki-ng-gts9wifi.flatpak"
-fi
 if [ "$galaxydeck" = "1" ]; then
 	rm -f "$root/build/turnip/art/release"/gts9wifi-turnip-*.tar.zst \
 		"$root/build/gamescope/out"/gts9wifi-gamescope-*.tar.zst \
@@ -386,7 +379,6 @@ if command -v apt-get >/dev/null 2>&1 && command -v mmdebstrap >/dev/null 2>&1; 
 		GTS9WIFI_ROOT="$root" \
 		FIRMWARE_TARBALL="$fw_tar_abs" \
 		SENSOR_TREE_TARBALL="$sensor_tar_abs" \
-		GTS9WIFI_CHIAKI="$chiaki" \
 		GTS9WIFI_GALAXYDECK="$galaxydeck" \
 		GTS9WIFI_PW="$GTS9WIFI_PW" \
 		GTS9WIFI_USER="${GTS9WIFI_USER:-ubuntu}" \
@@ -433,7 +425,6 @@ else
 		-e GTS9WIFI_ROOT="$root" \
 		-e FIRMWARE_TARBALL="$fw_tar_abs" \
 		-e SENSOR_TREE_TARBALL="$sensor_tar_abs" \
-		-e GTS9WIFI_CHIAKI="$chiaki" \
 		-e GTS9WIFI_GALAXYDECK="$galaxydeck" \
 		-e GTS9WIFI_PW="$GTS9WIFI_PW" \
 		-e GTS9WIFI_USER="${GTS9WIFI_USER:-ubuntu}" \

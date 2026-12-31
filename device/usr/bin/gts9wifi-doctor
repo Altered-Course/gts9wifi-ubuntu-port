@@ -642,9 +642,6 @@ def check_desktop_safety(probe: SystemProbe) -> list[CheckResult]:
 
     wd = _dpkg_version(probe, "waydroid")
     res.append(CheckResult("desktop-safety", "Waydroid package", PASS if wd else SKIP, wd or "not installed"))
-
-    chiaki = probe.is_dir("/var/lib/flatpak/app/io.github.streetpea.Chiaki4deck/current")
-    res.append(CheckResult("desktop-safety", "chiaki-ng Flatpak", PASS if chiaki else SKIP, "installed" if chiaki else "not installed"))
     return res
 
 

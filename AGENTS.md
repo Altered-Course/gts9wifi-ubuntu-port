@@ -12,10 +12,10 @@ This repository builds **Ubuntu 26.04 LTS (`resolute`) arm64** with **GNOME 50 o
 - `kernel/`: SM8550 / `gts9wifi` kernel config fragments, DTS, drivers, and patches.
 - `dualboot/`: Android ↔ Ubuntu switchers (`ubuntu-to-android`, `gts9wifi-to-android`) and Magisk/recovery helpers.
 - `fingerprint/`: active Ubuntu 26.04 (`resolute`) `libfprint-2-2` EL721 + QTEE/QCBOR build (`fingerprint/build-libfprint-el721.sh`).
-- `packaging/`: standalone manual package build scripts & patches (`turnip`, `gamescope`, `chiaki-ng`, `qcom-va-driver`, `gyropad`, `sensors`, `cameras`, `steam`).
+- `packaging/`: standalone manual package build scripts & patches (`turnip`, `gamescope`, `qcom-va-driver`, `gyropad`, `sensors`, `cameras`, `steam`).
 - `scripts/`: image builders, live updater (`scripts/apply-device-updates.sh`), optional extras (`scripts/install-tablet-extras.sh`, `scripts/install-tabula-osk.sh`), and drive flasher (`scripts/write-ubuntu-drive.sh`).
 - `tests/`: Python `unittest` suites covering `gts9wifi-doctor`, `apply-device-updates.sh`, tablet services, panel cold-boot recovery, and USB/SD storage safety.
-- `.github/workflows/`: fast `ci-checks.yml` plus manual/release ARM64 build workflows (`build-ubuntu-26.04.yml`, `turnip.yml`, `gamescope.yml`, `chiaki-ng.yml`, `orangefox.yml`, `publish-release.yml`).
+- `.github/workflows/`: fast `ci-checks.yml` plus manual/release ARM64 build workflows (`build-ubuntu-26.04.yml`, `turnip.yml`, `gamescope.yml`, `orangefox.yml`, `publish-release.yml`).
 - `work/` and `artifacts/`: generated/temporary build outputs, never source of truth.
 
 ## Git & security rules

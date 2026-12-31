@@ -80,7 +80,7 @@ jobs:
           - **Fingerprint (EL721 + Mutter 18 bridge):** \`libfprint-2-2_*_arm64.deb\`, \`gts9wifi-fingerprint-out.tar.zst\`
           - **Video acceleration (Qualcomm Iris VA-API):** \`qcom-va-driver_*_arm64.deb\`
           - **Recovery loader:** \`gts9wifi-recovery-loader.tar.zst\` (\`gts9w-tool\`, \`update-binary\`)
-          - **GalaxyDeck / gaming extras:** \`gts9wifi-turnip-*.tar.zst\`, \`gts9wifi-gamescope-*.tar.zst\`, \`gts9wifi-gyropad-*.tar.zst\`, \`chiaki-ng-gts9wifi.flatpak\`
+          - **GalaxyDeck / gaming extras:** \`gts9wifi-turnip-*.tar.zst\`, \`gts9wifi-gamescope-*.tar.zst\`, \`gts9wifi-gyropad-*.tar.zst\`
           - **Checksums:** \`SHA256SUMS\`
 
           ### Assemble the flashable installer zip (recommended)
@@ -98,7 +98,6 @@ jobs:
           - Copy all \`*.deb\` → \`build/gts9wifi-ultra/out/packages/\`
           - Extract \`gts9wifi-fingerprint-out.tar.zst\` → \`build/gts9wifi-ultra/out/fingerprint/\`
           - Extract \`gts9wifi-recovery-loader.tar.zst\` → \`build/gts9wifi-installer/\`
-          - Copy \`chiaki-ng-gts9wifi.flatpak\` → \`build/chiaki-ng/chiaki-ng-gts9wifi.flatpak\` (or set \`GTS9WIFI_CHIAKI=0\`)
           - Copy \`gts9wifi-turnip-*.tar.zst\` → \`build/turnip/art/release/\`, \`gts9wifi-gamescope-*.tar.zst\` → \`build/gamescope/out/\`, \`gts9wifi-gyropad-*.tar.zst\` → \`build/gyropad/out/\` (each with its own \`SHA256SUMS\`, or set \`GTS9WIFI_GALAXYDECK=0\`)
           EOF
 

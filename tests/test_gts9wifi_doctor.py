@@ -131,7 +131,6 @@ def healthy_probe() -> FakeProbe:
         "/sys/class/bluetooth/hci0": [],
         "/sys/class/input": ["event1", "event3"],
         "/usr/share/qcom/sm8550/Samsung/gts9wifi": [],
-        "/var/lib/flatpak/app/io.github.streetpea.Chiaki4deck/current": [],
     }
     commands = {
         ("vulkaninfo", "--summary"): (0, "deviceName = Turnip Adreno (TM) 740", ""),

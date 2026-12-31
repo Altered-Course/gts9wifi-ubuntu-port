@@ -30,12 +30,6 @@ sensor_debs=${SENSOR_DEB_DIR:-$root/build/gts9wifi-ultra/out/packages}
 # binder context manager, bionic shims, Mutter 18 presented bridge).
 fp_out=${FINGERPRINT_OUT_DIR:-$root/build/gts9wifi-ultra/out/fingerprint}
 rootfs=${ROOTFS_DIR:-$root/build/gts9wifi-rootfs}
-# chiaki-ng (PS5/PS4 Remote Play) with the tablet's hardware video decoding,
-# the bundle of a chiaki-ng-gts9wifi-* release (packaging/chiaki-ng).  Its
-# Flatpak runtime comes from Flathub at build time.  GTS9WIFI_CHIAKI=0
-# leaves it out.
-chiaki=${GTS9WIFI_CHIAKI:-1}
-chiaki_bundle=${CHIAKI_BUNDLE:-$root/build/chiaki-ng/chiaki-ng-gts9wifi.flatpak}
 suite=${UBUNTU_SUITE:-resolute}
 mirror=${UBUNTU_MIRROR:-http://ports.ubuntu.com/ubuntu-ports}
 hostname=gts9wifi
@@ -56,7 +50,6 @@ for f in "$kernel_out/modules-root/lib/modules/$krel" "$firmware_tar" "$fedora/r
 	"$fp_out"/SHA256SUMS; do
 	test -e "$f" || { echo "missing: $f" >&2; exit 1; }
 done
-[ "$chiaki" != 1 ] || [ -f "$chiaki_bundle" ] || { echo "missing: $chiaki_bundle (or GTS9WIFI_CHIAKI=0)" >&2; exit 1; }
 case "$rootfs" in
 	"$root"/build/*) ;;
 	*) echo "refusing to build outside $root/build: $rootfs" >&2; exit 1 ;;
@@ -396,34 +389,6 @@ ln -sfn ../run/systemd/resolve/stub-resolv.conf "$rootfs/etc/resolv.conf"
 
 echo "== boot animation (branding/boot-animation)"
 bash "$repo/branding/boot-animation/make-boot-video.sh" "$rootfs"
-
-if [ "$chiaki" = 1 ]; then
-	echo "== chiaki-ng (Remote Play, iris hardware decoding) from $(basename "$chiaki_bundle")"
-	# Its settings and the network tuning it needs (UDP buffers, Wi-Fi power
-	# save) are device files: etc/sysctl.d, etc/NetworkManager/conf.d.
-	apt_in_rootfs flatpak
-	install -m 0644 "$chiaki_bundle" "$rootfs/tmp/chiaki-ng-gts9wifi.flatpak"
-	rootfs_net_enter
-	chroot "$rootfs" flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-	# Only English and the configured locale's translations: all languages
-	# took 900 MB and pushed the installer zip past GitHub's 2 GiB limit.
-	chroot "$rootfs" flatpak config --system --set languages "$flatpak_langs"
-	# bwrap cannot run Flatpak's triggers in a chroot ("Failed to make /
-	# slave"); they only refresh caches, which the first boot redoes.
-	# A rebuild (SKIP_BOOTSTRAP=1) replaces the app; its runtime stays.
-	chroot "$rootfs" flatpak uninstall --system -y --noninteractive io.github.streetpea.Chiaki4deck >/dev/null 2>&1 || true
-	chroot "$rootfs" flatpak install --system -y --noninteractive /tmp/chiaki-ng-gts9wifi.flatpak
-	rootfs_net_leave
-	rm -f "$rootfs/tmp/chiaki-ng-gts9wifi.flatpak"
-	test -d "$rootfs/var/lib/flatpak/app/io.github.streetpea.Chiaki4deck/current" || {
-		echo 'chiaki-ng not installed' >&2; exit 1; }
-	# The zero-copy path (patch 0004) aborts in libplacebo on the iris NV12
-	# frame (one DRM layer for two planes); until FFmpeg exports one layer
-	# per plane, keep the copy path, as on the tablet.
-	mkdir -p "$rootfs/var/lib/flatpak/overrides"
-	printf '[Environment]\nCHIAKI_V4L2M2M_COPY=1\n' \
-		> "$rootfs/var/lib/flatpak/overrides/io.github.streetpea.Chiaki4deck"
-fi
 
 echo "== Waydroid (Android apps; the Android image is downloaded on first launch)"
 # Waydroid's own repository (repo.waydro.id, key fingerprint

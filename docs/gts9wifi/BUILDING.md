@@ -86,7 +86,7 @@ bash scripts/assemble-ubuntu-26.04.sh \
 ```
 
 See `bash scripts/assemble-ubuntu-26.04.sh --help` for `--firmware-from-zip`,
-timezone/locale, `--no-chiaki`, `--no-galaxydeck`, and `--tag` options.
+timezone/locale, `--no-galaxydeck`, and `--tag` options.
 
 ## Build (from source)
 
