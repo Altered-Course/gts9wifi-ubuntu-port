@@ -1,219 +1,98 @@
-# Agent instructions
+# Agent instructions (`gts9wifi` — Ubuntu 26.04 LTS)
 
 ## Project scope
 
-This repository builds Ubuntu 24.04 arm64 with GNOME 46 on Wayland for the
-Samsung Galaxy Tab S9 Ultra Wi-Fi (`SM-X910`, `gts9uwifi`). It is not Ubuntu
-Touch despite any parent-directory name.
+This repository builds **Ubuntu 26.04 LTS (`resolute`) arm64** with **GNOME 50 on Wayland** and **Linux 7.2.0** for the **Samsung Galaxy Tab S9 Wi-Fi (`SM-X710`, `gts9wifi`, Snapdragon 8 Gen 2 / `sm8550`)**, dual-booted alongside Android (One UI) with Ubuntu rootfs on either a **microSD card** or **USB drive**.
 
-Keep changes within the existing architecture:
+> **Note:** Legacy files referencing `SM-X910` / `gts9uwifi` / Ubuntu `24.04` (`noble`) remain in parts of `docs/`, `packaging/ubuntu-gts9u-*`, and `scripts/build-libfprint-el721.sh` as upstream reference provenance. Active development for the `SM-X710` Ubuntu 26.04 port happens on branch **`ubuntu-26.04`**.
 
-- `kernel/`: kernel configuration, DTS, drivers and patches.
-- `packaging/`: Debian packages, services, helpers and system integration.
-- `scripts/`: reproducible build, deployment and test tooling.
-- `docs/`: current status, engineering conclusions and validation evidence.
-- `work/` and `artifacts/`: generated or temporary data, never the definitive
-  source of a fix.
+### Repository layout
 
-Do not modify the postmarketOS reference port. Do not update the base kernel,
-distribution or another foundational component incidentally while fixing an
-unrelated issue.
+- `device/`: overlay files installed directly onto the tablet rootfs (systemd units/drop-ins, udev rules, sysctl/tmpfiles, GTK/Firefox/Chromium configs, `gts9wifi-doctor`, GNOME 50 extensions).
+- `kernel/`: SM8550 / `gts9wifi` kernel config fragments, DTS, drivers, and patches.
+- `dualboot/`: Android ↔ Ubuntu switchers (`ubuntu-to-android`, `gts9wifi-to-android`) and Magisk/recovery helpers.
+- `fingerprint/`: active Ubuntu 26.04 (`resolute`) `libfprint-2-2` EL721 + QTEE/QCBOR build (`fingerprint/build-libfprint-el721.sh`).
+- `packaging/`: standalone manual package build scripts & patches (`turnip`, `gamescope`, `chiaki-ng`, `qcom-va-driver`, `gyropad`, `sensors`, `cameras`, `steam`).
+- `scripts/`: image builders, live updater (`scripts/apply-device-updates.sh`), optional extras (`scripts/install-tablet-extras.sh`, `scripts/install-tabula-osk.sh`), and drive flasher (`scripts/write-ubuntu-drive.sh`).
+- `tests/`: Python `unittest` suites covering `gts9wifi-doctor`, `apply-device-updates.sh`, tablet services, panel cold-boot recovery, and USB/SD storage safety.
+- `.github/workflows/`: fast `ci-checks.yml` plus manual/release ARM64 build workflows (`build-ubuntu-26.04.yml`, `turnip.yml`, `gamescope.yml`, `chiaki-ng.yml`, `orangefox.yml`, `publish-release.yml`).
+- `work/` and `artifacts/`: generated/temporary build outputs, never source of truth.
 
-## Required reading
+## Git & security rules
 
-Before changing code, read:
-
-1. `README.md`
-2. `docs/development-notes.md`
-3. `docs/hardware-status.md`
-4. `docs/ubuntu-userspace.md`
-5. `docs/boot-strategy.md`
-6. `docs/system-updates.md`
-7. the documentation for the affected component
-8. relevant recent and historical entries in `docs/porting-log.md`
-
-Newer evidence supersedes older hypotheses. Check the current code before
-reusing a historical conclusion or diagnostic image.
-
-Run `git status` before editing. Preserve all existing tracked and untracked
-work. Do not clean, reset, switch over changes, commit or push unless explicitly
-requested.
+- **Branch & remotes:**
+  - Active branch: `ubuntu-26.04`.
+  - Push **only** to `fork` (`Altered-Course/gts9wifi-ubuntu-port`). **Never push to upstream `origin` (`ygecesefa/gts9wifi-ubuntu-port`)** unless explicitly instructed.
+- **No proprietary blobs:** Never commit or upload proprietary Samsung/Qualcomm firmware, TrustZone apps, modem/DSP binaries, or personal device calibration/biometric data.
+- **No secrets or hardcoded hosts:** Never store passwords, SSH keys, static user IPs, account names, UIDs, or machine-specific paths in shipped code, docs, or logs.
+- **Clean git hygiene:** Run `git status` before editing; preserve unrelated tracked/untracked work; never reset or discard user changes without asking.
 
 ## Engineering method
 
-For each issue:
+1. Check current code and recent commits first — newer evidence supersedes historical entries in `docs/porting-log.md`.
+2. Distinguish **measured/observed facts**, **hypotheses**, **simulated/unit-test results**, **owner-confirmed tablet behavior**, and **pending physical checks**. Compilation or package installation is not physical hardware validation.
+3. Keep fixes minimal, generic, and at the responsible layer. Do not bump foundational components (kernel series, Ubuntu release, ABI-sensitive libraries) incidentally while fixing an unrelated bug.
+4. Every live-tablet fix must reach **both**:
+   - **Clean image builds** (`device/` + `scripts/build-gts9wifi-rootfs.sh`), and
+   - **Existing tablets** via `scripts/apply-device-updates.sh` (keep `FILES=()` and post-install hooks in sync, and add/update unit tests in `tests/test_apply_device_updates.py`).
 
-1. Record the baseline.
-2. Reproduce one concrete failure.
-3. Capture only the logs and measurements needed to follow the complete path.
-4. Identify the cause before modifying code.
-5. Add a regression test when possible.
-6. Apply the smallest generic fix at the responsible layer.
-7. Repeat the original reproduction exactly.
-8. Check related regressions and persistence.
+## Hardware, storage & boot invariants
 
-Always distinguish:
+### Android boot v4 layout (`SM-X710`)
+- `boot`: Linux kernel (`Image.gz` + appended DTB when `APPEND_DTB_TO_KERNEL=1`).
+- `init_boot`: legacy-LZ4 initramfs (must stay within the `init_boot` partition size budget).
+- `vendor_boot`: DTB, kernel cmdline, and vendor ramdisk (`DISABLE_RUNTIME_DTBO=1`).
+- Kernel image and signed out-of-tree/in-tree modules must come from the exact same build (matching vermagic, config, signing key, and symbol CRCs).
+- DTS changes require updating `vendor_boot`, not only the appended DTB.
+- **Never touch** `vbmeta`, `super`, `efs`, `persist`, `modem`, PIT, or calibration partitions during ordinary fixes.
 
-- measured or observed facts;
-- hypotheses;
-- simulated results;
-- owner-confirmed physical behavior;
-- tests still pending.
+### USB & microSD rootfs safety
+- The tablet may boot Ubuntu from either microSD (`mmcblk*`) or a USB drive (`sd*`).
+- Always match internal Android UFS partitions via `/dev/disk/by-partlabel/` or the UFS host controller (`ufshc`), **never** by hardcoded `/dev/sda` / `/dev/sdb` names.
+- When booted from USB, `gts9wifi-usb-gadget` must skip peripheral gadget binding and USB storage autosuspend (`71-gts9wifi-mmc-readahead.rules` + `90-gts9wifi-hide-android.rules` enforce this).
+- Avoid unnecessary disk writes (USB/SD flash wear & stall sensitivity): prefer `/tmp` RAM caches (`90-gts9wifi` Chromium policy, Firefox policy), `noatime,lazytime`, and `Nice=19` / `IOSchedulingClass=idle` for indexers (`localsearch-3`).
 
-Compilation, enumeration, driver binding and package installation are not
-physical validation.
+### Graphics & Wayland (`Adreno 740` / Turnip / GNOME 50)
+- System Mesa handles desktop, GTK, camera soft-ISP, and video; newer Turnip (`packaging/turnip/build-turnip.sh`) installs side-by-side under `/usr/lib/gts9wifi-turnip` for Steam/Proton without replacing system Mesa.
+- `device/etc/environment.d/61-gts9wifi-gsk.conf` sets `TU_DEBUG=flushall` for GTK4 Vulkan stability, while `device/etc/chromium.d/90-gts9wifi` unsets `TU_DEBUG` for Chromium so browser GPU rendering runs at full speed.
+- GTK3 CSD shadows (`device/etc/skel/.config/gtk-3.0/gtk.css`) are replaced with a 1 px border to avoid software-blurred resize lag.
 
-## Build environment
+## Manually-built package policy
 
-Heavy builds must run on a Linux filesystem in WSL, from a path without spaces.
-Verify the actual distribution, source tree, object tree, configuration,
-compiler and signing certificate before reusing them.
+Before updating any pinned upstream package in `packaging/`, `scripts/build-*-packages.sh`, or `fingerprint/`:
 
-Do not pass complex Bash through PowerShell or Git Bash command strings. Put
-complex logic in a script with LF line endings and execute that script in WSL.
+1. Verify upstream checksums/commits and test-apply **every** local patch cleanly against the target version (compile-check patched files when feasible).
+2. Keep Ubuntu 26.04 (`resolute`) ABI-coupled packages aligned with the archive:
+   - **`PipeWire SPA`** (`scripts/build-camera-packages.sh`): must match Ubuntu 26.04's `libpipewire-0.3` (`1.6.2`).
+   - **`libcamera`** (`scripts/build-camera-packages.sh`): do not jump SONAMEs (e.g., `0.7` → `0.8`) without rebuilding PipeWire and re-verifying all SM8550/HI1337/softisp patches.
+   - **`libfprint-2-2`** (`fingerprint/build-libfprint-el721.sh`): must match Ubuntu 26.04 `fprintd` ABI and the EL721 platform driver.
+3. Custom `.deb` versions must always sort strictly newer than the Ubuntu archive version they override (and be pinned in `/etc/apt/preferences.d/` where appropriate).
+4. Remember that editing a build script updates the recipe only; actual arm64 binaries (`.deb`, `.tar.zst`, `.flatpak`) are built via the corresponding GitHub Actions `workflow_dispatch` workflow on `ubuntu-26.04-arm` runners or natively on the tablet.
 
-Use repository build scripts and inspect their inputs first. Never assume a
-library or build dependency is available. Patched userspace packages must be
-built from the exact pinned Ubuntu source and receive a Debian version newer
-than the archive package they replace.
+## Required checks before pushing
 
-## Kernel and boot invariants
-
-The device uses Android boot header v4:
-
-- `boot`: kernel;
-- `init_boot`: initramfs;
-- `vendor_boot`: DTB, cmdline and vendor ramdisk;
-- `dtbo`: project-specific fallback mechanism.
-
-Preserve these invariants:
-
-- `APPEND_DTB_TO_KERNEL=1`;
-- `DISABLE_RUNTIME_DTBO=1`;
-- legacy-LZ4 initramfs within the `init_boot` size budget;
-- DTS changes require updating `vendor_boot`, not only the appended DTB;
-- kernel and signed modules must come from the same build.
-
-Equal `uname -r` or vermagic does not prove two builds have compatible modules.
-Before deployment, compare configuration, signing certificate and exported
-symbol CRCs. Keep a known-good boot image and matching module set.
-
-Never modify `vbmeta`, `super`, recovery, PIT, EFS, persist, modem or calibration
-partitions as part of an ordinary fix.
-
-## Packaging and updates
-
-A live-tablet change is diagnostic only until represented in this repository.
-Every fix must reach both:
-
-- clean installations;
-- updates of existing installations.
-
-Package services, helpers, patches and configuration explicitly. Increment
-package versions when package contents change and update paired dependencies
-when components must move together. A rootfs-only customization hook is not an
-update path.
-
-Local packages selected into `out/local-debs` are copied into the update
-payload. Verify that the rootfs installed the exact same package versions. Run
-an APT simulation and reject removals or unauthenticated packages.
-
-Do not hardcode account names, UIDs, IP addresses, home directories or local
-build paths in shipped code.
-
-## Tablet access
-
-Use current SSH details supplied for the session. Verify the server host key
-before sending credentials. Identify the tablet by host key, hostname and
-hardware model, not IP alone; DHCP can change after every reboot.
-
-Do not store passwords, private keys, biometric data or personal information in
-code, documentation, test output or shared logs. If SSH disappears after a
-reboot, rediscover the address and verify the same host key before diagnosing a
-boot failure.
-
-A temporary suspend inhibitor is acceptable for a bounded long test. Remove it
-when finished. Do not disable suspend permanently to hide a failure.
-
-## Safe deployment
-
-Obtain explicit authorization before any operation that:
-
-- writes a partition;
-- restarts GDM or closes the graphical session;
-- reboots the tablet.
-
-Before writing:
-
-1. Verify device model, running OS and SSH identity.
-2. Verify battery, free space, writable root and no pending update.
-3. Resolve partitions through `/dev/disk/by-partlabel/`; never hardcode `sdX`.
-4. Check source hash, destination size, boot header, appended DTB and AVB footer.
-5. Save a root-only, hash-verified backup.
-6. Write only the required partition with synchronous completion.
-7. Read the destination back and compare its complete hash.
-8. Update Ubuntu's saved Dualboot image when Ubuntu boot changes.
-9. Leave Android's saved boot set untouched.
-
-If any step fails, do not reboot. Preserve logs and backups, restore when safe,
-and report the failure.
-
-## Test and verification policy
-
-Read every test before running it. Hardware diagnostics may change power,
-display or peripheral state. Do not run all `test-*` scripts indiscriminately.
-
-Choose checks appropriate to the change:
-
-### Static checks
+Run all relevant checks locally (mirrors `.github/workflows/ci-checks.yml`):
 
 ```sh
 git diff --check
 bash -n <changed-shell-scripts>
-python3 -m py_compile <changed-python-files>
+python3 -B -m py_compile <changed-python-files>
+node --check device/usr/share/gnome-shell/extensions/*/*.js   # if extensions changed
+python3 -B -m unittest discover -s tests -v
 ```
 
-### Focused regressions
+For fingerprint extension JS changes, also run:
 
-Run the focused tests documented for the affected component. Component-specific
-commands, fixtures and physical acceptance matrices belong in that component's
-documentation rather than this file. Tests requiring Linux APIs or native source
-trees must run in WSL against the exact documented inputs, not Windows Python.
+```sh
+node --test scripts/test-fingerprint-*.mjs
+```
 
-### Build and package checks
+After pushing to `fork ubuntu-26.04`, verify the `CI checks` workflow run for the exact pushed 40-char commit SHA completes with `success`.
 
-- Build the real changed kernel or userspace package.
-- Inspect package name, version, architecture and dependencies.
-- Check package hashes after transfer to the tablet.
-- Simulate APT installation and require zero removals.
-- For kernel builds, verify unchanged config, certificate, release and exported
-  symbol CRCs unless an ABI change is intentional and fully packaged.
-- Verify the build pipeline actually consumes every modified patch or file.
+## Safe live-tablet deployment
 
-### Physical checks
+Obtain explicit user approval before writing partitions, restarting GDM/closing a graphical session, or rebooting a live tablet. When deploying to a tablet over SSH:
 
-After deployment, verify as applicable:
-
-- boot and saved Dualboot hashes;
-- root mounted read/write;
-- relevant services active;
-- package versions and package-manager consistency;
-- exact original hardware reproduction;
-- behavior after reboot;
-- owner-visible output, not only logs.
-
-## Documentation and completion
-
-Update current status and durable conclusions, and append chronological evidence
-to `docs/porting-log.md`. Record:
-
-- root cause;
-- source and package changes;
-- versions and artifact hashes;
-- tests run and results;
-- physical observations;
-- skipped or blocked checks;
-- backup and recovery location.
-
-Do not mark a component complete while physical validation or required hardware
-is still missing.
+- Verify device model, hostname, and SSH host key (DHCP IPs change across reboots).
+- For partition writes, take a hash-verified backup first, write synchronously, read back and compare hashes, update Ubuntu's saved dual-boot image if boot changed, and leave Android's saved boot backup untouched.
+- After applying device updates on the tablet, run `gts9wifi-doctor` to verify system health.
