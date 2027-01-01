@@ -109,18 +109,18 @@ and the reset on resume.
  		return -ETIMEDOUT;
  	}
  
-@@ -488,7 +539,13 @@
+@@ -651,6 +702,13 @@
  	if (ret)
  		return ret;
  
--	cci_init(cci);
+-	return cci_init(cci);
 +	/*
 +	 * The camera GDSC may have collapsed while the controller was
 +	 * suspended; re-initialising the registers alone is not enough then.
 +	 */
 +	ret = cci_reset(cci);
 +	if (ret)
-+		cci_init(cci);
- 	return 0;
++		return cci_init(cci);
++	return 0;
  }
  

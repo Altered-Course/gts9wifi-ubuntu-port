@@ -1,0 +1,69 @@
+From: gts9wifi Linux 7.4 port
+Subject: [PATCH] gts9wifi: Linux 7.4 compatibility (pcie0_port0 + ipa DTS, hi1337 v4l2 client_info, qcom_pas API)
+
+---
+--- a/arch/arm64/boot/dts/qcom/sm8550-samsung-gts9wifi.dts
++++ b/arch/arm64/boot/dts/qcom/sm8550-samsung-gts9wifi.dts
+@@ -1403,7 +1403,7 @@
+ 	status = "okay";
+ };
+ 
+-&pcieport0 {
++&pcie0_port0 {
+ 	wifi@0 {
+ 		compatible = "pci17cb,1103";
+ 		reg = <0x10000 0x0 0x0 0x0 0x0>;
+@@ -1898,3 +1898,7 @@
+ 		qcom,opp-acd-level = <0x882e5ffd>;
+ 	};
+ };
++
++&ipa {
++	/delete-property/ memory-region;
++};
+--- a/drivers/media/i2c/hi1337_gts9u.c
++++ b/drivers/media/i2c/hi1337_gts9u.c
+@@ -467,6 +467,7 @@
+ }
+ 
+ static int hi1337_set_format(struct v4l2_subdev *sd,
++			     const struct v4l2_subdev_client_info *client_info,
+ 			     struct v4l2_subdev_state *state,
+ 			     struct v4l2_subdev_format *format)
+ {
+@@ -505,6 +506,7 @@
+ }
+ 
+ static int hi1337_get_selection(struct v4l2_subdev *sd,
++				const struct v4l2_subdev_client_info *client_info,
+ 				struct v4l2_subdev_state *state,
+ 				struct v4l2_subdev_selection *selection)
+ {
+--- a/drivers/remoteproc/qcom_spss.c
++++ b/drivers/remoteproc/qcom_spss.c
+@@ -17,6 +17,7 @@
+ #include <linux/of_platform.h>
+ #include <linux/io.h>
+ #include <linux/platform_device.h>
++#include <linux/firmware/qcom/qcom_pas.h>
+ #include <linux/firmware/qcom/qcom_scm.h>
+ #include <linux/regulator/consumer.h>
+ #include <linux/remoteproc.h>
+@@ -341,7 +342,7 @@
+ 	struct qcom_spss *spss = (struct qcom_spss *)rproc->priv;
+ 	int ret;
+ 
+-	ret = qcom_scm_pas_shutdown(spss->pas_id);
++	ret = qcom_pas_shutdown(spss->pas_id);
+ 	if (ret)
+ 		dev_err(spss->dev, "remoteproc %s failed to shut down: %d\n",
+ 			rproc->name, ret);
+@@ -444,7 +445,7 @@
+ 		}
+ 	}
+ 
+-	ret = qcom_scm_pas_auth_and_reset(spss->pas_id);
++	ret = qcom_pas_auth_and_reset(spss->pas_id);
+ 	if (ret) {
+ 		dev_err(spss->dev, "auth and reset failed for remoteproc %s: %d\n",
+ 			rproc->name, ret);

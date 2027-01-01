@@ -45,8 +45,8 @@ diff --git a/drivers/media/platform/qcom/iris/iris_ctrls.c b/drivers/media/platf
  	case V4L2_CID_MPEG_VIDEO_HEVC_MIN_QP:
 @@ -154,6 +166,10 @@
  		return LAYER4_BITRATE_HEVC;
- 	case V4L2_CID_MPEG_VIDEO_HEVC_HIER_CODING_L5_BR:
- 		return LAYER5_BITRATE_HEVC;
+ 	case V4L2_CID_MPEG_VIDEO_MULTI_SLICE_MAX_MB:
+ 		return SLICE_MAX_MB;
 +	case V4L2_CID_MPEG_VIDEO_DEC_DISPLAY_DELAY_ENABLE:
 +		return DISPLAY_DELAY_ENABLE;
 +	case V4L2_CID_MPEG_VIDEO_DEC_DISPLAY_DELAY:
@@ -75,8 +75,8 @@ diff --git a/drivers/media/platform/qcom/iris/iris_ctrls.c b/drivers/media/platf
  	case MIN_FRAME_QP_HEVC:
 @@ -297,6 +325,10 @@
  		return V4L2_CID_MPEG_VIDEO_HEVC_HIER_CODING_L4_BR;
- 	case LAYER5_BITRATE_HEVC:
- 		return V4L2_CID_MPEG_VIDEO_HEVC_HIER_CODING_L5_BR;
+ 	case SLICE_MAX_MB:
+ 		return V4L2_CID_MPEG_VIDEO_MULTI_SLICE_MAX_MB;
 +	case DISPLAY_DELAY_ENABLE:
 +		return V4L2_CID_MPEG_VIDEO_DEC_DISPLAY_DELAY_ENABLE;
 +	case DISPLAY_DELAY:
@@ -383,7 +383,7 @@ diff --git a/drivers/media/platform/qcom/iris/iris_hfi_gen2_command.c b/drivers/
  		{HFI_PROP_AV1_FILM_GRAIN_PRESENT,     iris_hfi_gen2_set_film_grain             },
  		{HFI_PROP_AV1_SUPER_BLOCK_ENABLED,    iris_hfi_gen2_set_super_block            },
 +		{HFI_PROP_DECODE_ORDER_OUTPUT,        iris_hfi_gen2_set_decode_order_output    },
- 		{HFI_PROP_OPB_ENABLE,                 iris_hfi_gen2_set_opb_enable             },
+ 	};
  	};
  
 @@ -1155,7 +1173,16 @@
@@ -540,10 +540,10 @@ diff --git a/drivers/media/platform/qcom/iris/iris_platform_common.h b/drivers/m
  	MIN_FRAME_QP_H264,
  	MIN_FRAME_QP_HEVC,
  	MAX_FRAME_QP_H264,
-@@ -183,6 +189,8 @@
- 	LAYER3_BITRATE_HEVC,
- 	LAYER4_BITRATE_HEVC,
- 	LAYER5_BITRATE_HEVC,
+@@ -211,6 +217,8 @@
+ 	SLICE_MODE,
+ 	SLICE_MAX_BYTES,
+ 	SLICE_MAX_MB,
 +	DISPLAY_DELAY_ENABLE,
 +	DISPLAY_DELAY,
  	INST_FW_CAP_MAX,

@@ -1,0 +1,99 @@
+--- a/drivers/power/sequencing/pwrseq-qcom-wcn.c
++++ b/drivers/power/sequencing/pwrseq-qcom-wcn.c
+@@ -14,6 +14,7 @@
+ #include <linux/property.h>
+ #include <linux/regulator/consumer.h>
+ #include <linux/pwrseq/provider.h>
++#include <linux/soc/qcom/qcom_aoss.h>
+ #include <linux/string.h>
+ #include <linux/types.h>
+ 
+@@ -24,6 +25,7 @@
+ 	unsigned int gpio_enable_delay_ms;
+ 	const struct pwrseq_target_data **targets;
+ 	bool has_vddio; /* separate VDD IO regulator */
++	bool cold_reset_wlan;
+ 	int (*match)(struct pwrseq_device *pwrseq, struct device *dev);
+ };
+ 
+@@ -412,6 +414,7 @@
+ 	.pwup_delay_ms = 50,
+ 	.gpio_enable_delay_ms = 5,
+ 	.targets = pwrseq_qcom_wcn6855_targets,
++	.cold_reset_wlan = true,
+ };
+ 
+ static const char *const pwrseq_wcn7850_vregs[] = {
+@@ -429,6 +432,7 @@
+ 	.num_vregs = ARRAY_SIZE(pwrseq_wcn7850_vregs),
+ 	.pwup_delay_ms = 100,
+ 	.targets = pwrseq_qcom_wcn_targets,
++	.cold_reset_wlan = true,
+ };
+ 
+ static int pwrseq_qcom_wcn_match_regulator(struct pwrseq_device *pwrseq,
+@@ -484,6 +488,37 @@
+ 	return pwrseq_qcom_wcn_match_regulator(pwrseq, dev, "vdd-1.8-xo-supply");
+ }
+ 
++/*
++ * Samsung's cnss2 programs the AOP WLAN PDC resources through the QMP mailbox
++ * before the first WCN power-on.  The X910 FDT carries a qcom,pdc_init_table
++ * for device 0x1107 that enables the baseband PDC resource and the RF rail
++ * votes; without them the WCN PMU never completes its power handshake and
++ * the PCIe receivers stay undetected.  Boards opt in with a qcom,qmp phandle
++ * plus qcom,wlan-pdc-init strings; everything else is skipped silently.
++ */
++static int pwrseq_qcom_wcn_program_wlan_pdc(struct device *dev)
++{
++	struct property *prop;
++	struct qmp *qmp;
++	const char *msg;
++
++	if (!of_property_present(dev->of_node, "qcom,qmp"))
++		return 0;
++
++	qmp = qmp_get(dev);
++	if (IS_ERR(qmp))
++		return dev_err_probe(dev, PTR_ERR(qmp),
++				     "Failed to get the AOP QMP mailbox\n");
++
++	of_property_for_each_string(dev->of_node, "qcom,wlan-pdc-init",
++				    prop, msg)
++		qmp_send(qmp, "%s", msg);
++
++	qmp_put(qmp);
++
++	return 0;
++}
++
+ static int pwrseq_qcom_wcn_probe(struct platform_device *pdev)
+ {
+ 	struct device *dev = &pdev->dev;
+@@ -531,6 +566,15 @@
+ 		return dev_err_probe(dev, PTR_ERR(ctx->wlan_gpio),
+ 				     "Failed to get the WLAN enable GPIO\n");
+ 
++	/*
++	 * Samsung's WCN sleep state drives WLAN_EN low, but ABL/recovery can
++	 * hand Linux an already-high pin while the PMU rails are unsequenced.
++	 * Settle briefly after pulling it low so the normal regulator -> clock
++	 * -> WLAN_EN sequence starts from a known state.
++	 */
++	if (ctx->pdata->cold_reset_wlan)
++		usleep_range(5000, 10000);
++
+ 	ctx->xo_clk_gpio = devm_gpiod_get_optional(dev, "xo-clk",
+ 						   GPIOD_OUT_LOW);
+ 	if (IS_ERR(ctx->xo_clk_gpio))
+@@ -542,6 +586,10 @@
+ 		return dev_err_probe(dev, PTR_ERR(ctx->clk),
+ 				     "Failed to get the reference clock\n");
+ 
++	ret = pwrseq_qcom_wcn_program_wlan_pdc(dev);
++	if (ret)
++		return ret;
++
+ 	memset(&config, 0, sizeof(config));
+ 
+ 	config.parent = dev;

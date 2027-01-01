@@ -3,7 +3,7 @@
 #
 # Baseline = the kernel recipe that is known to boot this tablet: the Fedora
 # gts9wifi port's prepare.sh (its patches, out-of-tree X710 drivers and board
-# DTS) on Linux v7.2, plus the Ubuntu userspace fragment (AppArmor, squashfs,
+# DTS) on Linux v7.4, plus the Ubuntu userspace fragment (AppArmor, squashfs,
 # overlayfs, netfilter).  Ultra-only SoC improvements are layered on later,
 # one at a time, after this baseline has booted.
 #
@@ -17,8 +17,8 @@ repo=$(cd "$(dirname "$0")/.." && pwd)
 root=${GTS9WIFI_ROOT:-$(dirname "$repo")}
 fedora=${FEDORA_REF:-$root/fedora-ref}
 kernel_git=${KERNEL_GIT:-$root/build/linux-mainline}
-tag=${LINUX_TAG:-v7.2}
-commit=${LINUX_COMMIT:-8d3ae59288f1e7d58d76558a6ee96d533bc5019f}
+tag=${LINUX_TAG:-v7.4}
+commit=${LINUX_COMMIT:-87b69755cfd30f028f8f8822a7f1ea88036f7d88}
 work=${KERNEL_WORKDIR:-$root/build/gts9wifi-kernel}
 tree=$work/linux-src
 out=$work/out
@@ -32,12 +32,53 @@ head=$(git -C "$kernel_git" rev-parse "$tag^{commit}")
 [ "$head" = "$commit" ] || { echo "$tag is $head, expected $commit" >&2; exit 1; }
 
 echo "== 1/5 fresh source tree from $tag ($commit)"
-rm -rf "$tree"
+rm -rf "$tree" "$work/fedora-staged"
 mkdir -p "$tree" "$out"
 git -C "$kernel_git" archive "$commit" | tar -x -C "$tree"
 
-echo "== 2/5 Fedora gts9wifi recipe (patches, drivers, DTS, base config)"
-bash "$fedora/kernel/prepare.sh" "$tree" > "$work/prepare.log" 2>&1 || {
+echo "== 2/5 Fedora gts9wifi recipe (Linux 7.4 rebased: patches, drivers, DTS, base config)"
+cp -a "$fedora" "$work/fedora-staged"
+# Handover IRQ masking is upstream in Linux 7.4; overlay rebased v7.4 board patches.
+rm -f "$work/fedora-staged/kernel/patches/quiet-adsp-handover-already-happened.patch"
+cp "$repo"/kernel/patches-fedora-v7.4/*.patch "$work/fedora-staged/kernel/patches/"
+# Linux 7.4 removed the trailing 'endmenu' from drivers/soc/qcom/Kconfig; append cleanly.
+python3 - "$work/fedora-staged/kernel/prepare.sh" <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1])
+t = p.read_text(encoding="utf-8")
+old = """grep -q 'QCOM_SPCOM' drivers/soc/qcom/Kconfig || sed -i '/^endmenu$/i \\
+config QCOM_SPCOM\\
+\\ttristate "Qualcomm Shared Processor Communication (SPCOM)"\\
+\\tdepends on ARCH_QCOM\\
+\\
+config QCOM_SPSS_UTILS\\
+\\ttristate "Qualcomm SPSS provisioning and event interface"\\
+\\tdepends on ARCH_QCOM\\
+\\
+config QCOM_SPSS_IRQ\\
+\\ttristate "Qualcomm SPSS secure-processor IRQ notification"\\
+\\tdepends on ARCH_QCOM\\
+' drivers/soc/qcom/Kconfig"""
+new = """grep -q 'QCOM_SPCOM' drivers/soc/qcom/Kconfig || cat >> drivers/soc/qcom/Kconfig <<'QCOM_SPCOM_KCFG'
+
+config QCOM_SPCOM
+\ttristate "Qualcomm Shared Processor Communication (SPCOM)"
+\tdepends on ARCH_QCOM
+
+config QCOM_SPSS_UTILS
+\ttristate "Qualcomm SPSS provisioning and event interface"
+\tdepends on ARCH_QCOM
+
+config QCOM_SPSS_IRQ
+\ttristate "Qualcomm SPSS secure-processor IRQ notification"
+\tdepends on ARCH_QCOM
+QCOM_SPCOM_KCFG"""
+if old not in t:
+    raise SystemExit("prepare.sh QCOM_SPCOM block mismatch")
+p.write_text(t.replace(old, new, 1), encoding="utf-8")
+PY
+
+bash "$work/fedora-staged/kernel/prepare.sh" "$tree" > "$work/prepare.log" 2>&1 || {
 	tail -40 "$work/prepare.log" >&2; exit 1; }
 # prepare.sh registers its drivers with echo 'obj-$(CONFIG_X)\t+= x.o'; bash's
 # echo writes the \t literally, make then never sees obj-m for them, and the
